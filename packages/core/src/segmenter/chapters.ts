@@ -61,7 +61,7 @@ function normalizeChapters(chapters: YouTubeChapter[], durationSec: number): Spa
   const sorted = chapters
     .filter((chapter) => Number.isFinite(chapter.startSec) && Number.isFinite(chapter.endSec))
     .map((chapter) => ({
-      title: chapter.title.trim(),
+      title: String(chapter.title ?? '').trim(),
       startSec: clamp(chapter.startSec, 0, durationSec),
       endSec: clamp(chapter.endSec, 0, durationSec)
     }))
@@ -105,7 +105,13 @@ function fillGaps(chapters: Span[], durationSec: number): Span[] {
     cursor = chapter.endSec;
   }
   if (cursor < durationSec) {
-    spans.push({ title: 'Outro', startSec: cursor, endSec: durationSec });
+    const tailLength = durationSec - cursor;
+    const prev = spans[spans.length - 1];
+    if (prev && tailLength < MIN_SEGMENT_SEC) {
+      prev.endSec = durationSec;
+    } else {
+      spans.push({ title: 'Outro', startSec: cursor, endSec: durationSec });
+    }
   }
   return spans;
 }

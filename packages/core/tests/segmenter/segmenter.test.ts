@@ -207,8 +207,7 @@ describe('generateFixedReels', () => {
     expect(reels.map((reel) => [reel.startSec, reel.endSec])).toEqual([
       [0, 5],
       [5, 10],
-      [10, 15],
-      [15, 18]
+      [10, 18]
     ]);
   });
 
@@ -558,7 +557,7 @@ describe('generateTranscriptAlignedReels', () => {
     expectCoversWithoutGaps(reels, 100);
   });
 
-  it('applies overlap to reels after the first, capped at one third of the target', () => {
+  it('applies overlap to reels after the first and caps overlap at one third of the target', () => {
     const cues = [
       cue(0, 20, 'Intro to the topic'),
       cue(20, 20, 'and more details here'),
@@ -572,12 +571,12 @@ describe('generateTranscriptAlignedReels', () => {
       videoId: VIDEO_ID,
       durationSec: 120,
       cues,
-      overlapSec: 4
+      overlapSec: 100
     });
 
     expect(reels.map((reel) => [reel.startSec, reel.endSec])).toEqual([
       [0, 70],
-      [66, 120]
+      [50, 120]
     ]);
   });
 
@@ -664,5 +663,53 @@ describe('generateReels', () => {
 
     expect(reels).toHaveLength(1);
     expect(reels[0]?.source).toBe('fixed');
+  });
+});
+
+describe('review regression guards', () => {
+  it('rejects invalid video IDs in buildThumbnailUrl', () => {
+    expect(() => buildThumbnailUrl('x?evil=1#')).toThrow(RangeError);
+    expect(() => buildThumbnailUrl('../../../evil')).toThrow(RangeError);
+    expect(() => buildThumbnailUrl('short')).toThrow(RangeError);
+  });
+
+  it('ignores non-finite start timestamps in YouTube URLs', () => {
+    const huge = '9'.repeat(400);
+    const parsed = parseYouTubeUrl(`https://www.youtube.com/watch?v=${VIDEO_ID}&t=${huge}`);
+    expect(parsed).toEqual({
+      videoId: VIDEO_ID,
+      normalizedUrl: `https://www.youtube.com/watch?v=${VIDEO_ID}`
+    });
+  });
+
+  it('rejects non-http and credential-spoofed URLs', () => {
+    expect(parseYouTubeUrl(`javascript://youtube.com/watch?v=${VIDEO_ID}`)).toBeNull();
+    expect(parseYouTubeUrl(`https://youtube.com@evil.com/watch?v=${VIDEO_ID}`)).toBeNull();
+  });
+
+  it('merges short tails below 5s into the previous fixed or chapter reel', () => {
+    const fixed = generateFixedReels({ videoId: VIDEO_ID, durationSec: 61, segmentSec: 60 });
+    expect(fixed).toHaveLength(1);
+    expect(fixed[0]?.endSec).toBe(61);
+
+    const chapters = generateChapterReels({
+      videoId: VIDEO_ID,
+      durationSec: 100,
+      chapters: [{ title: 'Main', startSec: 0, endSec: 99.8 }]
+    });
+    expect(chapters).toHaveLength(2);
+    expect(chapters[1]?.endSec).toBe(100);
+  });
+
+  it('handles missing chapter titles and non-finite durations safely', () => {
+    const chapters = generateChapterReels({
+      videoId: VIDEO_ID,
+      durationSec: 60,
+      chapters: [{ title: undefined as unknown as string, startSec: 0, endSec: 60 }]
+    });
+    expect(chapters[0]?.title).toBe('Chapter 1');
+
+    expect(generateChapterReels({ videoId: VIDEO_ID, durationSec: Number.NaN, chapters: [] })).toEqual([]);
+    expect(generateTranscriptAlignedReels({ videoId: VIDEO_ID, durationSec: Number.POSITIVE_INFINITY, cues: [] })).toEqual([]);
   });
 });

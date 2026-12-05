@@ -27,6 +27,11 @@ export function generateFixedReels(options: FixedReelOptions): ReelSegment[] {
   for (let index = 0; index * stepSec < durationSec; index++) {
     const rawStart = index * stepSec;
     const rawEnd = Math.min(durationSec, (index + 1) * stepSec);
+    const prev = reels[reels.length - 1];
+    if (prev && rawEnd - rawStart < MIN_SEGMENT_SEC) {
+      prev.endSec = rawEnd;
+      break;
+    }
     reels.push({
       id: `${videoId}-fixed-${index}`,
       videoId,

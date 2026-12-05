@@ -46,8 +46,11 @@ export function parseYouTubeUrl(input: string): YouTubeUrlInfo | null {
   return { videoId, normalizedUrl: buildWatchUrl(videoId, startSec), startSec };
 }
 
-/** Returns the default YouTube thumbnail URL for a video. */
+/** Returns the default YouTube thumbnail URL for a valid 11-character video ID. */
 export function buildThumbnailUrl(videoId: string): string {
+  if (!VIDEO_ID_PATTERN.test(videoId)) {
+    throw new RangeError(`Invalid YouTube video ID: ${videoId}`);
+  }
   return `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
 }
 
@@ -115,7 +118,8 @@ function parseTimeValue(raw: string): number | undefined {
     return undefined;
   }
   if (/^\d+$/.test(value)) {
-    return Number(value);
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : undefined;
   }
 
   const match = TIME_PATTERN.exec(value);
@@ -123,5 +127,6 @@ function parseTimeValue(raw: string): number | undefined {
     return undefined;
   }
   const [, hours, minutes, seconds] = match;
-  return Number(hours ?? 0) * 3600 + Number(minutes ?? 0) * 60 + Number(seconds ?? 0);
+  const total = Number(hours ?? 0) * 3600 + Number(minutes ?? 0) * 60 + Number(seconds ?? 0);
+  return Number.isFinite(total) ? total : undefined;
 }
