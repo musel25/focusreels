@@ -1,2 +1,380 @@
-// Platform adapter helpers (implemented in PR 3)
-export {};
+import type {
+  AIProviderConfig,
+  AppSettings,
+  AppState,
+  DailyActivity,
+  FillerPanelSettings,
+  ReelSegment,
+  StepBookmark,
+  StorageAdapter,
+  StudyPlanConfig,
+  TutorialRecord,
+  VideoMetadata,
+  YouTubeChapter
+} from '../types.js';
+import { createDefaultSettings, createInitialState } from '../progress/index.js';
+
+export const STATE_STORAGE_KEY = 'focusreels:state:v1';
+
+export type KeyValueStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+
+const WATCH_MODES = ['full', 'smart-speed', 'essential'] as const;
+const REEL_END_BEHAVIORS = ['auto-advance', 'loop', 'pause'] as const;
+const RELEVANCE_TAGS = ['core', 'example', 'filler'] as const;
+const SEGMENT_SOURCES = ['fixed', 'chapters', 'transcript', 'ai'] as const;
+const PLAN_MODES = ['days', 'minutes-per-day'] as const;
+const FILLER_POSITIONS = ['bottom', 'side'] as const;
+const AI_PROVIDERS = ['none', 'gemini', 'openai-compatible', 'ollama'] as const;
+
+// ---------------------------------------------------------------------------
+// Storage adapters
+// ---------------------------------------------------------------------------
+
+/** In-memory adapter. Data is lost when the process or page reloads. */
+export function createMemoryStorageAdapter(): StorageAdapter {
+  const items = new Map<string, string>();
+  return {
+    async getItem(key) {
+      return items.get(key) ?? null;
+    },
+    async setItem(key, value) {
+      items.set(key, value);
+    },
+    async removeItem(key) {
+      items.delete(key);
+    }
+  };
+}
+
+/**
+ * Adapter over a synchronous key-value store. Defaults to `globalThis.localStorage`.
+ * Throws when no storage is given and `localStorage` is not available.
+ */
+export function createWebLocalStorageAdapter(storage?: KeyValueStorage): StorageAdapter {
+  const target = storage ?? resolveLocalStorage();
+  if (!target) {
+    throw new Error('localStorage is not available. Pass a storage object to createWebLocalStorageAdapter.');
+  }
+  return {
+    async getItem(key) {
+      return target.getItem(key);
+    },
+    async setItem(key, value) {
+      target.setItem(key, value);
+    },
+    async removeItem(key) {
+      target.removeItem(key);
+    }
+  };
+}
+
+function resolveLocalStorage(): KeyValueStorage | undefined {
+  try {
+    return globalThis.localStorage ?? undefined;
+  } catch {
+    // Some browsers throw when storage access is blocked.
+    return undefined;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Load and save
+// ---------------------------------------------------------------------------
+
+/**
+ * Loads app state from the adapter.
+ *
+ * - Missing key: returns `createInitialState()`.
+ * - Corrupt JSON or a non-object root: returns `createInitialState()`.
+ * - Partial or mistyped data: each field is checked and replaced by its default when invalid.
+ *   Tutorials without a valid `metadata.videoId` are dropped.
+ */
+export async function loadAppState(adapter: StorageAdapter, key: string = STATE_STORAGE_KEY): Promise<AppState> {
+  const raw = await adapter.getItem(key);
+  if (raw === null) {
+    return createInitialState();
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return createInitialState();
+  }
+
+  return normalizeAppState(parsed);
+}
+
+/** Serializes the state as JSON and writes it under `key`. */
+export async function saveAppState(adapter: StorageAdapter, state: AppState, key: string = STATE_STORAGE_KEY): Promise<void> {
+  await adapter.setItem(key, JSON.stringify(state));
+}
+
+// ---------------------------------------------------------------------------
+// Normalization helpers
+// ---------------------------------------------------------------------------
+
+type Json = Record<string, unknown>;
+
+function isRecord(value: unknown): value is Json {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function asArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function isDefined<T>(value: T | null): value is T {
+  return value !== null;
+}
+
+function isString(value: unknown): value is string {
+  return typeof value === 'string';
+}
+
+function str(value: unknown, fallback: string): string {
+  return typeof value === 'string' ? value : fallback;
+}
+
+function optionalStr(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+function num(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function optionalNum(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function nonNeg(value: unknown): number {
+  return Math.max(0, num(value, 0));
+}
+
+function bool(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback;
+}
+
+function oneOf<T extends string>(value: unknown, options: readonly T[], fallback: T): T {
+  return typeof value === 'string' && (options as readonly string[]).includes(value) ? (value as T) : fallback;
+}
+
+function todayIsoDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+// ---------------------------------------------------------------------------
+// Normalizers
+// ---------------------------------------------------------------------------
+
+function normalizeAppState(raw: unknown): AppState {
+  if (!isRecord(raw)) {
+    return createInitialState();
+  }
+
+  const tutorials = normalizeTutorials(raw.tutorials);
+  const activeVideoId =
+    isString(raw.activeVideoId) && Object.hasOwn(tutorials, raw.activeVideoId) ? raw.activeVideoId : null;
+
+  return {
+    tutorials,
+    activeVideoId,
+    activityLog: normalizeActivityLog(raw.activityLog),
+    xp: num(raw.xp, 0),
+    settings: normalizeSettings(raw.settings)
+  };
+}
+
+function normalizeTutorials(raw: unknown): Record<string, TutorialRecord> {
+  const result: Record<string, TutorialRecord> = {};
+  if (!isRecord(raw)) {
+    return result;
+  }
+  for (const entry of Object.values(raw)) {
+    const tutorial = normalizeTutorial(entry);
+    if (tutorial && tutorial.metadata.videoId !== '__proto__') {
+      result[tutorial.metadata.videoId] = tutorial;
+    }
+  }
+  return result;
+}
+
+function normalizeTutorial(raw: unknown): TutorialRecord | null {
+  if (!isRecord(raw) || !isRecord(raw.metadata)) {
+    return null;
+  }
+  const videoId = str(raw.metadata.videoId, '');
+  if (videoId === '') {
+    return null;
+  }
+
+  const createdAtIso = str(raw.createdAtIso, new Date().toISOString());
+
+  return {
+    metadata: normalizeMetadata(raw.metadata, videoId),
+    reels: asArray(raw.reels)
+      .map((reel) => normalizeReel(reel, videoId))
+      .filter(isDefined),
+    planConfig: isRecord(raw.planConfig) ? normalizePlanConfig(raw.planConfig) : defaultPlanConfig(),
+    completedReelIds: asArray(raw.completedReelIds).filter(isString),
+    currentReelIndex: Math.floor(nonNeg(raw.currentReelIndex)),
+    currentTimeSec: nonNeg(raw.currentTimeSec),
+    watchMode: oneOf<TutorialRecord['watchMode']>(raw.watchMode, WATCH_MODES, 'full'),
+    reelEndBehavior: oneOf<TutorialRecord['reelEndBehavior']>(raw.reelEndBehavior, REEL_END_BEHAVIORS, 'auto-advance'),
+    bookmarks: asArray(raw.bookmarks)
+      .map((bookmark) => normalizeBookmark(bookmark, videoId))
+      .filter(isDefined),
+    createdAtIso,
+    updatedAtIso: str(raw.updatedAtIso, createdAtIso)
+  };
+}
+
+function normalizeMetadata(raw: Json, videoId: string): VideoMetadata {
+  const metadata: VideoMetadata = {
+    videoId,
+    url: str(raw.url, ''),
+    title: str(raw.title, ''),
+    durationSec: nonNeg(raw.durationSec),
+    thumbnailUrl: str(raw.thumbnailUrl, '')
+  };
+  const channelTitle = optionalStr(raw.channelTitle);
+  if (channelTitle !== undefined) {
+    metadata.channelTitle = channelTitle;
+  }
+  if (Array.isArray(raw.chapters)) {
+    metadata.chapters = raw.chapters.map(normalizeChapter).filter(isDefined);
+  }
+  return metadata;
+}
+
+function normalizeChapter(raw: unknown): YouTubeChapter | null {
+  if (!isRecord(raw) || !isString(raw.title)) {
+    return null;
+  }
+  return { title: raw.title, startSec: nonNeg(raw.startSec), endSec: nonNeg(raw.endSec) };
+}
+
+function normalizeReel(raw: unknown, videoId: string): ReelSegment | null {
+  if (!isRecord(raw) || !isString(raw.id)) {
+    return null;
+  }
+  const reel: ReelSegment = {
+    id: raw.id,
+    videoId: str(raw.videoId, videoId),
+    index: Math.floor(nonNeg(raw.index)),
+    startSec: nonNeg(raw.startSec),
+    endSec: nonNeg(raw.endSec),
+    title: str(raw.title, ''),
+    relevance: oneOf<ReelSegment['relevance']>(raw.relevance, RELEVANCE_TAGS, 'core'),
+    source: oneOf<ReelSegment['source']>(raw.source, SEGMENT_SOURCES, 'fixed')
+  };
+  const summary = optionalStr(raw.summary);
+  if (summary !== undefined) {
+    reel.summary = summary;
+  }
+  return reel;
+}
+
+function normalizePlanConfig(raw: Json): StudyPlanConfig {
+  const config: StudyPlanConfig = {
+    mode: oneOf<StudyPlanConfig['mode']>(raw.mode, PLAN_MODES, 'days'),
+    reelsPerSet: num(raw.reelsPerSet, createDefaultSettings().defaultReelsPerSet),
+    startDateIso: str(raw.startDateIso, todayIsoDate())
+  };
+  const targetDays = optionalNum(raw.targetDays);
+  if (targetDays !== undefined) {
+    config.targetDays = targetDays;
+  }
+  const minutesPerDay = optionalNum(raw.minutesPerDay);
+  if (minutesPerDay !== undefined) {
+    config.minutesPerDay = minutesPerDay;
+  }
+  return config;
+}
+
+function defaultPlanConfig(): StudyPlanConfig {
+  return {
+    mode: 'days',
+    targetDays: 7,
+    reelsPerSet: createDefaultSettings().defaultReelsPerSet,
+    startDateIso: todayIsoDate()
+  };
+}
+
+function normalizeBookmark(raw: unknown, videoId: string): StepBookmark | null {
+  if (!isRecord(raw) || !isString(raw.id) || !isString(raw.reelId)) {
+    return null;
+  }
+  return {
+    id: raw.id,
+    videoId,
+    reelId: raw.reelId,
+    timestampSec: nonNeg(raw.timestampSec),
+    title: str(raw.title, ''),
+    note: str(raw.note, ''),
+    createdAtIso: str(raw.createdAtIso, new Date().toISOString())
+  };
+}
+
+function normalizeActivityLog(raw: unknown): Record<string, DailyActivity> {
+  const result: Record<string, DailyActivity> = {};
+  if (!isRecord(raw)) {
+    return result;
+  }
+  for (const [dateIso, entry] of Object.entries(raw)) {
+    if (!isRecord(entry) || dateIso === '__proto__') {
+      continue;
+    }
+    result[dateIso] = {
+      dateIso,
+      reelsCompleted: nonNeg(entry.reelsCompleted),
+      minutesWatched: nonNeg(entry.minutesWatched)
+    };
+  }
+  return result;
+}
+
+function normalizeSettings(raw: unknown): AppSettings {
+  const defaults = createDefaultSettings();
+  const source: Json = isRecord(raw) ? raw : {};
+  return {
+    defaultSegmentSec: num(source.defaultSegmentSec, defaults.defaultSegmentSec),
+    overlapSec: num(source.overlapSec, defaults.overlapSec),
+    defaultReelsPerSet: num(source.defaultReelsPerSet, defaults.defaultReelsPerSet),
+    soundEnabled: bool(source.soundEnabled, defaults.soundEnabled),
+    fillerPlaybackRate: num(source.fillerPlaybackRate, defaults.fillerPlaybackRate),
+    fillerPanel: normalizeFillerPanel(source.fillerPanel, defaults.fillerPanel),
+    ai: normalizeAiConfig(source.ai)
+  };
+}
+
+function normalizeFillerPanel(raw: unknown, fallback: FillerPanelSettings): FillerPanelSettings {
+  const source: Json = isRecord(raw) ? raw : {};
+  return {
+    enabled: bool(source.enabled, fallback.enabled),
+    videoId: str(source.videoId, fallback.videoId),
+    presetName: str(source.presetName, fallback.presetName),
+    position: oneOf<FillerPanelSettings['position']>(source.position, FILLER_POSITIONS, fallback.position)
+  };
+}
+
+function normalizeAiConfig(raw: unknown): AIProviderConfig {
+  const source: Json = isRecord(raw) ? raw : {};
+  const config: AIProviderConfig = {
+    provider: oneOf<AIProviderConfig['provider']>(source.provider, AI_PROVIDERS, 'none')
+  };
+  const baseUrl = optionalStr(source.baseUrl);
+  if (baseUrl !== undefined) {
+    config.baseUrl = baseUrl;
+  }
+  const model = optionalStr(source.model);
+  if (model !== undefined) {
+    config.model = model;
+  }
+  const apiKey = optionalStr(source.apiKey);
+  if (apiKey !== undefined) {
+    config.apiKey = apiKey;
+  }
+  return config;
+}
