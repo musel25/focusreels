@@ -1,0 +1,10 @@
+{
+  "name": "@focusreels/extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@focusreels/core": "*",
+    "@focusreels/ui": "*"
+  }
+}

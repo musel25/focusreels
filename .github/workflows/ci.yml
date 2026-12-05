@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit and component tests
+        run: npm run test
+      - name: Build
+        run: npm run build
+      - name: Run Playwright E2E tests if present
+        run: |
+          if ls apps/web/e2e/*.spec.ts >/dev/null 2>&1; then
+            npx playwright install --with-deps chromium
+            npm run e2e
+          else
+            echo "No E2E specs yet; skipping."
+          fi
