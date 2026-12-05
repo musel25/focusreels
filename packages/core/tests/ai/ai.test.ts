@@ -692,9 +692,14 @@ describe('summarizeRelevanceBreakdown', () => {
     expect(summary.timeSavedSecInSmartSpeed).toBe(0);
   });
 
-  it('treats an invalid fillerRate as 1 and saves no time', () => {
+  it('falls back to default 2x fillerRate when fillerRate is invalid', () => {
     const summary = summarizeRelevanceBreakdown([reel(0, 60, 'filler', 0)], 0);
 
+    expect(summary.timeSavedSecInSmartSpeed).toBe(30);
+  });
+
+  it('never reports negative time saved when fillerRate is below 1', () => {
+    const summary = summarizeRelevanceBreakdown([reel(0, 60, 'filler', 0)], 0.5);
     expect(summary.timeSavedSecInSmartSpeed).toBe(0);
   });
 
@@ -709,5 +714,36 @@ describe('summarizeRelevanceBreakdown', () => {
       timeSavedSecInEssential: 0,
       timeSavedSecInSmartSpeed: 0
     });
+  });
+});
+
+describe('PR #4 review regression guards', () => {
+  it('extracts JSON arrays even when surrounding prose contains brackets', () => {
+    const leading = 'Note [draft]: here is the result [{"startSec":0,"endSec":30,"title":"Intro","relevance":"filler"}]';
+    const trailing = 'Result: [{"startSec":0,"endSec":30,"title":"Setup","relevance":"core"}] See note [1].';
+
+    expect(
+      parseAIReelsResponse(leading, { videoId: 'v1', chunkStartSec: 0, chunkEndSec: 60 })
+    ).toHaveLength(1);
+    expect(
+      parseAIReelsResponse(trailing, { videoId: 'v1', chunkStartSec: 0, chunkEndSec: 60 })
+    ).toHaveLength(1);
+  });
+
+  it('sanitizes invalid playback rates in getPlaybackRateForReel', () => {
+    const fillerReel = reel(0, 60, 'filler', 0);
+    expect(getPlaybackRateForReel(fillerReel, 'smart-speed', 1, 0)).toBe(2);
+    expect(getPlaybackRateForReel(fillerReel, 'smart-speed', 1, Number.NaN)).toBe(2);
+    expect(getPlaybackRateForReel(fillerReel, 'smart-speed', 1, -2)).toBe(2);
+    expect(getPlaybackRateForReel(fillerReel, 'full', Number.NaN, 2)).toBe(1);
+  });
+
+  it('skips cues with non-finite startSec when chunking', () => {
+    const chunks = chunkTranscriptCues([
+      { startSec: Number.NaN, durationSec: 5, text: 'broken' },
+      { startSec: 10, durationSec: 5, text: 'valid' }
+    ]);
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]?.text).toBe('[10s] valid');
   });
 });

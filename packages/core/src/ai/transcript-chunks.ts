@@ -30,6 +30,9 @@ function positiveOrDefault(value: number | undefined, fallback: number): number 
 }
 
 function toCueLine(cue: TranscriptCue): CueLine | null {
+  if (!Number.isFinite(cue.startSec)) {
+    return null;
+  }
   const text = cue.text.trim();
   if (text === '') {
     return null;

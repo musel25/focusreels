@@ -23,13 +23,19 @@ export function filterReelsByWatchMode(reels: ReelSegment[], mode: WatchMode): R
  * In 'smart-speed', filler reels play at fillerRate and all other reels play
  * at baseRate. In 'full' and 'essential', every reel plays at baseRate.
  */
+function sanitizeRate(value: number, fallback: number): number {
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
 export function getPlaybackRateForReel(
   reel: ReelSegment,
   mode: WatchMode,
   baseRate: number = DEFAULT_BASE_RATE,
   fillerRate: number = DEFAULT_FILLER_RATE
 ): number {
-  return mode === 'smart-speed' && reel.relevance === 'filler' ? fillerRate : baseRate;
+  const safeBase = sanitizeRate(baseRate, DEFAULT_BASE_RATE);
+  const safeFiller = sanitizeRate(fillerRate, DEFAULT_FILLER_RATE);
+  return mode === 'smart-speed' && reel.relevance === 'filler' ? safeFiller : safeBase;
 }
 
 export interface RelevanceBreakdown {
@@ -80,7 +86,7 @@ export function summarizeRelevanceBreakdown(
     }
   }
 
-  const rate = Number.isFinite(fillerRate) && fillerRate > 0 ? fillerRate : 1;
+  const rate = sanitizeRate(fillerRate, DEFAULT_FILLER_RATE);
   const essentialKeptCount = filterReelsByWatchMode(reels, 'essential').length;
 
   return {
@@ -91,6 +97,6 @@ export function summarizeRelevanceBreakdown(
     exampleSec,
     fillerSec,
     timeSavedSecInEssential: essentialKeptCount < reels.length ? fillerSec : 0,
-    timeSavedSecInSmartSpeed: fillerSec - fillerSec / rate
+    timeSavedSecInSmartSpeed: Math.max(0, fillerSec - fillerSec / rate)
   };
 }

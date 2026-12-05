@@ -48,6 +48,43 @@ function normalizeRelevance(value: unknown): RelevanceTag {
   return RELEVANCE_TAGS.find((candidate) => candidate === tag) ?? 'core';
 }
 
+function findBalancedArraySpans(text: string): string[] {
+  const spans: string[] = [];
+  for (let start = 0; start < text.length; start += 1) {
+    if (text[start] !== '[') {
+      continue;
+    }
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = start; i < text.length; i += 1) {
+      const ch = text[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === '\\') {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === '[') {
+        depth += 1;
+      } else if (ch === ']') {
+        depth -= 1;
+        if (depth === 0) {
+          spans.push(text.slice(start, i + 1));
+          break;
+        }
+      }
+    }
+  }
+  return spans;
+}
+
 function jsonCandidates(rawText: string): string[] {
   const trimmed = rawText.trim();
   const candidates = [trimmed];
@@ -59,10 +96,8 @@ function jsonCandidates(rawText: string): string[] {
     }
   }
 
-  const first = trimmed.indexOf('[');
-  const last = trimmed.lastIndexOf(']');
-  if (first !== -1 && last > first) {
-    candidates.push(trimmed.slice(first, last + 1));
+  for (const span of findBalancedArraySpans(trimmed)) {
+    candidates.push(span);
   }
 
   return candidates;
