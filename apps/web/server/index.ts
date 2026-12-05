@@ -15,8 +15,13 @@ export interface AppDependencies {
 }
 
 const DEFAULT_CACHE_TTL_MS = 30 * 60 * 1000;
+const MAX_CACHE_ENTRIES = 500;
 const MAX_CHUNK_SEC = 600;
-const DEFAULT_TARGET_SEGMENT_SEC = 120;
+const DEFAULT_TARGET_SEGMENT_SEC = 60;
+const MAX_BODY_BYTES = 1_000_000;
+const MAX_CUES = 5_000;
+const MAX_CHUNKS = 20;
+const MAX_TITLE_CHARS = 300;
 const PROVIDERS = ['none', 'gemini', 'openai-compatible', 'ollama'] as const;
 const RELEVANCE_TAGS: readonly RelevanceTag[] = ['core', 'example', 'filler'];
 
@@ -26,7 +31,7 @@ interface CacheEntry<T> {
 }
 
 /** Small in-memory cache. Entries expire after ttlMs. A ttlMs of 0 disables caching. */
-function createTtlCache<T>(ttlMs: number) {
+function createTtlCache<T>(ttlMs: number, maxEntries = MAX_CACHE_ENTRIES) {
   const entries = new Map<string, CacheEntry<T>>();
 
   return {
@@ -44,6 +49,14 @@ function createTtlCache<T>(ttlMs: number) {
       const now = Date.now();
       for (const [entryKey, entry] of entries) {
         if (now >= entry.expiresAt) entries.delete(entryKey);
+      }
+      if (entries.has(key)) {
+        entries.delete(key);
+      } else if (entries.size >= maxEntries) {
+        const oldestKey = entries.keys().next().value;
+        if (oldestKey !== undefined) {
+          entries.delete(oldestKey);
+        }
       }
       entries.set(key, { value, expiresAt: now + ttlMs });
     }
@@ -108,11 +121,17 @@ function parseAnalyzeRequest(body: unknown): ParseResult<AnalyzeRequest> {
   if (body.videoTitle !== undefined && typeof body.videoTitle !== 'string') {
     return { ok: false, error: 'videoTitle must be a string when provided.' };
   }
+  if (typeof body.videoTitle === 'string' && body.videoTitle.length > MAX_TITLE_CHARS) {
+    return { ok: false, error: `videoTitle must be at most ${MAX_TITLE_CHARS} characters.` };
+  }
   if (!isFiniteNumber(body.durationSec) || body.durationSec < 0) {
     return { ok: false, error: 'durationSec must be a non-negative number.' };
   }
   if (!Array.isArray(body.cues) || body.cues.length === 0) {
     return { ok: false, error: 'cues must be a non-empty array.' };
+  }
+  if (body.cues.length > MAX_CUES) {
+    return { ok: false, error: `cues exceeds maximum allowed length of ${MAX_CUES}.` };
   }
 
   const cues: TranscriptCue[] = [];
@@ -285,11 +304,14 @@ async function analyzeTranscript(
   request: AnalyzeRequest,
   fetchImpl: typeof fetch
 ): Promise<ReelSegment[]> {
-  const cueEnds = request.cues.map((cue) => cue.startSec + cue.durationSec);
-  const maxEndSec = Math.max(request.durationSec, ...cueEnds);
+  const maxEndSec = request.cues.reduce(
+    (max, cue) => Math.max(max, cue.startSec + cue.durationSec),
+    request.durationSec
+  );
+  const chunks = chunkCues(request.cues);
   const drafts: SegmentDraft[] = [];
 
-  for (const chunk of chunkCues(request.cues)) {
+  for (const chunk of chunks) {
     const prompt = buildSegmentPrompt(chunk, request);
     const raw = await callAIProvider(prompt, request.aiConfig, fetchImpl);
     for (const item of parseSegmentArray(raw)) {
@@ -321,6 +343,7 @@ function createAnalysisCacheKey(request: AnalyzeRequest): string {
   const { provider, model, baseUrl } = request.aiConfig;
   return [
     request.videoId,
+    request.videoTitle ?? '',
     request.targetSegmentSec,
     provider,
     model ?? '',
@@ -368,9 +391,24 @@ export function createApp(deps: AppDependencies = {}) {
   });
 
   app.post('/api/analyze', async (c) => {
+    const contentLength = Number(c.req.header('content-length') ?? '0');
+    if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
+      return c.json({ error: 'Request body exceeds maximum allowed size.' }, 413);
+    }
+
+    let rawText: string;
+    try {
+      rawText = await c.req.text();
+    } catch {
+      return c.json({ error: 'Failed to read request body.' }, 400);
+    }
+    if (Buffer.byteLength(rawText, 'utf8') > MAX_BODY_BYTES) {
+      return c.json({ error: 'Request body exceeds maximum allowed size.' }, 413);
+    }
+
     let body: unknown;
     try {
-      body = await c.req.json();
+      body = JSON.parse(rawText);
     } catch {
       return c.json({ error: 'Request body must be valid JSON.' }, 400);
     }
@@ -380,6 +418,10 @@ export function createApp(deps: AppDependencies = {}) {
       return c.json({ error: parsed.error }, 400);
     }
     const request = parsed.value;
+
+    if (chunkCues(request.cues).length > MAX_CHUNKS) {
+      return c.json({ error: `Transcript exceeds maximum allowed chunks (${MAX_CHUNKS}).` }, 400);
+    }
 
     try {
       resolveAIProviderConfig(request.aiConfig);

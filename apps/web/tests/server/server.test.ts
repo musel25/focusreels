@@ -481,12 +481,12 @@ describe('POST /api/analyze', () => {
 
     const res = await postAnalyze(
       app,
-      analyzeBody({ aiConfig: { provider: 'ollama', baseUrl: 'http://ollama.test:11434' } })
+      analyzeBody({ aiConfig: { provider: 'ollama', baseUrl: 'http://localhost:11434' } })
     );
 
     expect(res.status).toBe(200);
     expect(((await res.json()) as AnalyzeBody).reels.map((reel) => reel.title)).toEqual(['Welcome', 'Install']);
-    expect(calls[0]?.url).toBe('http://ollama.test:11434/api/generate');
+    expect(calls[0]?.url).toBe('http://localhost:11434/api/generate');
   });
 
   it('drops invalid AI segments, clamps times and defaults unknown relevance', async () => {
@@ -611,7 +611,7 @@ describe('POST /api/analyze', () => {
 
     const res = await postAnalyze(
       app,
-      analyzeBody({ aiConfig: { provider: 'ollama', baseUrl: 'http://ollama.test:11434' } })
+      analyzeBody({ aiConfig: { provider: 'ollama', baseUrl: 'http://localhost:11434' } })
     );
 
     expect(res.status).toBe(502);
@@ -627,16 +627,48 @@ describe('callAIProvider', () => {
     expect(calls).toHaveLength(0);
   });
 
-  it('throws when the OpenAI-compatible key is missing', async () => {
+  it('throws when the OpenAI-compatible key is missing for default host', async () => {
     vi.stubEnv('OPENAI_API_KEY', '');
     const { fetchImpl } = createMockFetch(() => jsonResponse({}));
 
     await expect(
-      callAIProvider('hi', { provider: 'openai-compatible', baseUrl: 'https://llm.example.test/v1' }, fetchImpl)
+      callAIProvider('hi', { provider: 'openai-compatible' }, fetchImpl)
     ).rejects.toThrow(/OPENAI_API_KEY/);
   });
 
-  it('uses OPENAI_API_KEY and OLLAMA_BASE_URL from the environment', async () => {
+  it('never leaks server OPENAI_API_KEY to a custom client baseUrl', async () => {
+    vi.stubEnv('OPENAI_API_KEY', 'secret-server-key');
+    const { fetchImpl, calls } = createMockFetch(() => jsonResponse({}));
+
+    await expect(
+      callAIProvider('hi', { provider: 'openai-compatible', baseUrl: 'https://attacker.example/v1' }, fetchImpl)
+    ).rejects.toBeInstanceOf(AIConfigError);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('blocks SSRF targets for Ollama and private hosts for openai-compatible', async () => {
+    const { fetchImpl, calls } = createMockFetch(() => jsonResponse({}));
+
+    await expect(
+      callAIProvider('hi', { provider: 'ollama', baseUrl: 'http://169.254.169.254/latest' }, fetchImpl)
+    ).rejects.toBeInstanceOf(AIConfigError);
+
+    await expect(
+      callAIProvider(
+        'hi',
+        { provider: 'openai-compatible', baseUrl: 'http://169.254.169.254/v1', apiKey: 'k' },
+        fetchImpl
+      )
+    ).rejects.toBeInstanceOf(AIConfigError);
+
+    await expect(
+      callAIProvider('hi', { provider: 'gemini', apiKey: 'k', model: '../../other/path' }, fetchImpl)
+    ).rejects.toBeInstanceOf(AIConfigError);
+
+    expect(calls).toHaveLength(0);
+  });
+
+  it('uses OPENAI_API_KEY for default OpenAI host and OLLAMA_BASE_URL from the environment', async () => {
     vi.stubEnv('OPENAI_API_KEY', 'env-openai');
     vi.stubEnv('OLLAMA_BASE_URL', 'http://env-ollama:11434/');
     const { fetchImpl, calls } = createMockFetch((url) =>
@@ -645,18 +677,18 @@ describe('callAIProvider', () => {
         : jsonResponse({ choices: [{ message: { content: 'ok' } }] })
     );
 
-    await expect(callAIProvider('hi', { provider: 'openai-compatible', baseUrl: 'https://llm.example.test/v1' }, fetchImpl)).resolves.toBe('ok');
+    await expect(callAIProvider('hi', { provider: 'openai-compatible' }, fetchImpl)).resolves.toBe('ok');
     expect(headerOf(calls[0]?.init, 'authorization')).toBe('Bearer env-openai');
 
     await expect(callAIProvider('hi', { provider: 'ollama' }, fetchImpl)).resolves.toBe('ok');
     expect(calls[1]?.url).toBe('http://env-ollama:11434/api/generate');
   });
 
-  it('throws with the HTTP status when the upstream response is not OK', async () => {
-    const { fetchImpl } = createMockFetch(() => textResponse('bad key', 401));
+  it('throws with the HTTP status without echoing raw upstream error body', async () => {
+    const { fetchImpl } = createMockFetch(() => textResponse('internal secret trace', 401));
 
     await expect(callAIProvider('hi', { provider: 'gemini', apiKey: 'k' }, fetchImpl)).rejects.toThrow(
-      /HTTP 401/
+      /^Gemini request failed with HTTP 401\.$/
     );
   });
 

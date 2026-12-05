@@ -20,6 +20,9 @@ const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
 const DEFAULT_OLLAMA_BASE_URL = 'http://localhost:11434';
 const DEFAULT_OLLAMA_MODEL = 'llama3.2';
 
+const MODEL_NAME_PATTERN = /^[A-Za-z0-9._:-]+$/;
+const AI_TIMEOUT_MS = 30_000;
+
 function nonEmpty(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
   return trimmed ? trimmed : undefined;
@@ -27,6 +30,69 @@ function nonEmpty(value: string | undefined): string | undefined {
 
 function trimTrailingSlashes(value: string): string {
   return value.replace(/\/+$/, '');
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return lower === 'localhost' || lower === '127.0.0.1' || lower === '[::1]' || lower === '::1';
+}
+
+function isPrivateOrLinkLocalHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  if (lower === '0.0.0.0' || lower.endsWith('.local') || lower.endsWith('.internal')) {
+    return true;
+  }
+  const parts = lower.split('.').map(Number);
+  if (parts.length === 4 && parts.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)) {
+    const [a = -1, b = -1] = parts;
+    if (a === 10 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+  }
+  return false;
+}
+
+function validateModelName(model: string): string {
+  if (!MODEL_NAME_PATTERN.test(model) || model.includes('..')) {
+    throw new AIConfigError('AI model name contains invalid characters.');
+  }
+  return model;
+}
+
+function validateBaseUrl(rawUrl: string, kind: 'openai-compatible' | 'ollama'): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new AIConfigError('aiConfig.baseUrl must be a valid HTTP(S) URL.');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new AIConfigError('aiConfig.baseUrl must use http or https.');
+  }
+  if (parsed.username || parsed.password) {
+    throw new AIConfigError('aiConfig.baseUrl must not embed credentials.');
+  }
+  if (kind === 'ollama') {
+    const envOllama = nonEmpty(process.env.OLLAMA_BASE_URL);
+    let envHost: string | undefined;
+    try {
+      envHost = envOllama ? new URL(envOllama).host.toLowerCase() : undefined;
+    } catch {
+      envHost = undefined;
+    }
+    if (!isLoopbackHost(parsed.hostname) && parsed.host.toLowerCase() !== envHost) {
+      throw new AIConfigError('Ollama baseUrl is restricted to localhost or OLLAMA_BASE_URL.');
+    }
+  } else {
+    if (isPrivateOrLinkLocalHost(parsed.hostname)) {
+      throw new AIConfigError('aiConfig.baseUrl cannot target private or link-local addresses.');
+    }
+    if (parsed.protocol === 'http:' && !isLoopbackHost(parsed.hostname)) {
+      throw new AIConfigError('Remote openai-compatible baseUrl must use https.');
+    }
+  }
+  return trimTrailingSlashes(parsed.toString());
 }
 
 /**
@@ -49,49 +115,53 @@ export function resolveAIProviderConfig(config: AIProviderConfig): ResolvedAIPro
         'Gemini API key is missing. Set apiKey in the AI settings or GEMINI_API_KEY in the server environment.'
       );
     }
+    const model = validateModelName(nonEmpty(config.model) ?? DEFAULT_GEMINI_MODEL);
     return {
       provider: 'gemini',
-      model: nonEmpty(config.model) ?? DEFAULT_GEMINI_MODEL,
+      model,
       baseUrl: undefined,
       apiKey
     };
   }
 
   if (provider === 'openai-compatible') {
-    const apiKey = nonEmpty(config.apiKey) ?? nonEmpty(process.env.OPENAI_API_KEY);
+    const customBaseUrl = nonEmpty(config.baseUrl);
+    const baseUrl = customBaseUrl
+      ? validateBaseUrl(customBaseUrl, 'openai-compatible')
+      : DEFAULT_OPENAI_BASE_URL;
+    const isDefaultHost = baseUrl === DEFAULT_OPENAI_BASE_URL;
+    // Never leak server OPENAI_API_KEY to a client-supplied custom host.
+    const apiKey = nonEmpty(config.apiKey) ?? (isDefaultHost ? nonEmpty(process.env.OPENAI_API_KEY) : undefined);
     if (!apiKey) {
       throw new AIConfigError(
-        'OpenAI-compatible API key is missing. Set apiKey in the AI settings or OPENAI_API_KEY in the server environment.'
+        isDefaultHost
+          ? 'OpenAI-compatible API key is missing. Set apiKey in the AI settings or OPENAI_API_KEY in the server environment.'
+          : 'An explicit apiKey is required when using a custom openai-compatible baseUrl.'
       );
     }
+    const model = validateModelName(nonEmpty(config.model) ?? DEFAULT_OPENAI_MODEL);
     return {
       provider: 'openai-compatible',
-      model: nonEmpty(config.model) ?? DEFAULT_OPENAI_MODEL,
-      baseUrl: trimTrailingSlashes(nonEmpty(config.baseUrl) ?? DEFAULT_OPENAI_BASE_URL),
+      model,
+      baseUrl,
       apiKey
     };
   }
 
   if (provider === 'ollama') {
-    const baseUrl =
+    const rawBaseUrl =
       nonEmpty(config.baseUrl) ?? nonEmpty(process.env.OLLAMA_BASE_URL) ?? DEFAULT_OLLAMA_BASE_URL;
+    const baseUrl = validateBaseUrl(rawBaseUrl, 'ollama');
+    const model = validateModelName(nonEmpty(config.model) ?? DEFAULT_OLLAMA_MODEL);
     return {
       provider: 'ollama',
-      model: nonEmpty(config.model) ?? DEFAULT_OLLAMA_MODEL,
-      baseUrl: trimTrailingSlashes(baseUrl),
+      model,
+      baseUrl,
       apiKey: undefined
     };
   }
 
   throw new AIConfigError(`Unsupported AI provider: ${provider}.`);
-}
-
-async function readErrorSnippet(response: Response): Promise<string> {
-  try {
-    return (await response.text()).slice(0, 300);
-  } catch {
-    return '';
-  }
 }
 
 async function postJson(
@@ -104,14 +174,12 @@ async function postJson(
   const response = await fetchImpl(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...headers },
-    body: JSON.stringify(body)
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(AI_TIMEOUT_MS)
   });
 
   if (!response.ok) {
-    const snippet = await readErrorSnippet(response);
-    throw new Error(
-      `${label} request failed with HTTP ${response.status}${snippet ? `: ${snippet}` : '.'}`
-    );
+    throw new Error(`${label} request failed with HTTP ${response.status}.`);
   }
 
   return (await response.json()) as unknown;
@@ -133,7 +201,7 @@ async function callGemini(
   config: ResolvedAIProviderConfig,
   fetchImpl: typeof fetch
 ): Promise<string> {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${config.model}:generateContent`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.model)}:generateContent`;
   const data = await postJson(
     fetchImpl,
     'Gemini',

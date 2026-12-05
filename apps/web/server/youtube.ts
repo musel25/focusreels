@@ -275,10 +275,26 @@ function pickCaptionTrack(tracks: CaptionTrack[]): CaptionTrack | undefined {
   );
 }
 
+const YOUTUBE_TIMEOUT_MS = 10_000;
+
+function isTrustedYouTubeCaptionUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return host === 'youtube.com' || host.endsWith('.youtube.com');
+  } catch {
+    return false;
+  }
+}
+
 /** Returns the response text, or null when the request fails. Never throws. */
 async function fetchText(fetchImpl: typeof fetch, url: string): Promise<string | null> {
   try {
-    const response = await fetchImpl(url, { headers: REQUEST_HEADERS });
+    const response = await fetchImpl(url, {
+      headers: REQUEST_HEADERS,
+      signal: AbortSignal.timeout(YOUTUBE_TIMEOUT_MS)
+    });
     if (!response.ok) return null;
     return await response.text();
   } catch {
@@ -288,7 +304,7 @@ async function fetchText(fetchImpl: typeof fetch, url: string): Promise<string |
 
 async function fetchCaptionCues(fetchImpl: typeof fetch, tracks: CaptionTrack[]): Promise<TranscriptCue[]> {
   const track = pickCaptionTrack(tracks);
-  if (!track) return [];
+  if (!track || !isTrustedYouTubeCaptionUrl(track.baseUrl)) return [];
 
   const xml = await fetchText(fetchImpl, track.baseUrl);
   return xml ? parseCaptionXml(xml) : [];
@@ -299,7 +315,8 @@ async function fetchOEmbedMetadata(
   videoId: string
 ): Promise<VideoMetadata> {
   const response = await fetchImpl(
-    `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${videoId}&format=json`
+    `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${videoId}&format=json`,
+    { signal: AbortSignal.timeout(YOUTUBE_TIMEOUT_MS) }
   );
   if (!response.ok) {
     throw new Error(`YouTube oEmbed request failed with HTTP ${response.status}.`);
