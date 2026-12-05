@@ -15,7 +15,8 @@ export interface CreateStudyPlanOptions {
 }
 
 function reelDurationSec(reel: ReelSegment): number {
-  return Math.max(0, reel.endSec - reel.startSec);
+  const duration = reel.endSec - reel.startSec;
+  return Number.isFinite(duration) ? Math.max(0, duration) : 0;
 }
 
 function secondsToMinutes(seconds: number): number {
@@ -72,12 +73,7 @@ function packByMinutes(reels: ReelSegment[], minutesPerDay: number | undefined):
   return groups;
 }
 
-function buildMission(
-  group: ReelSegment[],
-  dayOffset: number,
-  todayIso: string,
-  completed: ReadonlySet<string>
-): DailyMission {
+function buildMission(group: ReelSegment[], dayOffset: number, todayIso: string): DailyMission {
   const dateIso = addDaysIso(todayIso, dayOffset);
   const reelIds = group.map((reel) => reel.id);
   const totalSec = group.reduce((sum, reel) => sum + reelDurationSec(reel), 0);
@@ -87,14 +83,15 @@ function buildMission(
     dateIso,
     reelIds,
     estimatedMinutes: secondsToMinutes(totalSec),
-    completedCount: reelIds.filter((id) => completed.has(id)).length,
+    // Missions only contain unwatched reels; completedCount is 0 until the UI tracks session progress.
+    completedCount: 0,
     totalCount: reelIds.length,
     isToday: dateIso === todayIso
   };
 }
 
 /**
- * Builds a study plan from today forward.
+ * Builds a study plan anchored at `todayIso` forward (ignoring historical `config.startDateIso`).
  * Only unwatched reels are scheduled, so missed days never create overdue missions.
  */
 export function createStudyPlan(options: CreateStudyPlanOptions): StudyPlan {
@@ -107,9 +104,7 @@ export function createStudyPlan(options: CreateStudyPlanOptions): StudyPlan {
       ? splitEvenlyByDays(remaining, config.targetDays)
       : packByMinutes(remaining, config.minutesPerDay);
 
-  const missions = groups.map((group, dayOffset) =>
-    buildMission(group, dayOffset, todayIso, completed)
-  );
+  const missions = groups.map((group, dayOffset) => buildMission(group, dayOffset, todayIso));
 
   const remainingSec = remaining.reduce((sum, reel) => sum + reelDurationSec(reel), 0);
 

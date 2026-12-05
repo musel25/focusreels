@@ -712,4 +712,26 @@ describe('replanFromToday', () => {
     expect(plan.missions.map((m) => m.dateIso)).toEqual(['2026-12-10', '2026-12-11']);
     expect(plan.missions.map((m) => m.totalCount)).toEqual([30, 30]);
   });
+
+  it('guards against NaN and negative reel durations', () => {
+    const plan = createStudyPlan({
+      videoId: 'v1',
+      reels: [
+        { id: 'r1', videoId: 'v1', index: 0, startSec: Number.NaN, endSec: 60, title: 'Bad', relevance: 'core', source: 'fixed' },
+        { id: 'r2', videoId: 'v1', index: 1, startSec: 120, endSec: 60, title: 'Inverted', relevance: 'core', source: 'fixed' },
+        { id: 'r3', videoId: 'v1', index: 2, startSec: 120, endSec: 180, title: 'Valid', relevance: 'core', source: 'fixed' }
+      ],
+      completedReelIds: [],
+      config: { mode: 'minutes-per-day', minutesPerDay: Number.NaN, reelsPerSet: 5, startDateIso: '2026-12-01' },
+      todayIso: '2026-12-05'
+    });
+    expect(plan.remainingMinutes).toBe(1);
+    expect(plan.todayMission?.estimatedMinutes).toBe(1);
+    expect(plan.todayMission?.dateIso).toBe('2026-12-05');
+  });
+
+  it('throws RangeError for out-of-range ISO years and NaN day offsets', () => {
+    expect(() => addDaysIso('0000-01-01', -1)).toThrow(RangeError);
+    expect(() => addDaysIso('2026-12-05', Number.NaN)).toThrow(RangeError);
+  });
 });

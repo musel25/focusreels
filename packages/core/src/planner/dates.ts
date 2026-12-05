@@ -25,7 +25,11 @@ export function toDateIso(date: Date): string {
   if (Number.isNaN(date.getTime())) {
     throw new RangeError('Invalid Date');
   }
-  const year = String(date.getUTCFullYear()).padStart(4, '0');
+  const rawYear = date.getUTCFullYear();
+  if (rawYear < 0 || rawYear > 9999) {
+    throw new RangeError(`Year out of supported ISO range (0000-9999): ${rawYear}`);
+  }
+  const year = String(rawYear).padStart(4, '0');
   const month = String(date.getUTCMonth() + 1).padStart(2, '0');
   const day = String(date.getUTCDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
