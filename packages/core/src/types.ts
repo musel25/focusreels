@@ -89,6 +89,7 @@ export interface TutorialRecord {
   reels: ReelSegment[];
   planConfig: StudyPlanConfig;
   completedReelIds: string[];
+  awardedReelIds?: string[];
   currentReelIndex: number;
   currentTimeSec: number;
   watchMode: WatchMode;
