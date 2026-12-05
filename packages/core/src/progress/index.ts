@@ -90,9 +90,9 @@ export function createDefaultSettings(): AppSettings {
   return {
     defaultSegmentSec: 60,
     overlapSec: 0,
-    defaultReelsPerSet: 3,
+    defaultReelsPerSet: 5,
     soundEnabled: true,
-    fillerPlaybackRate: 1.5,
+    fillerPlaybackRate: 2.0,
     fillerPanel: {
       enabled: false,
       videoId: SUBWAY_SURFERS.videoId,
@@ -161,7 +161,11 @@ function isoDateToDayNumber(iso: string): number {
     return Number.NaN;
   }
   const ms = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  return Number.isNaN(ms) ? Number.NaN : ms / MS_PER_DAY;
+  if (Number.isNaN(ms)) {
+    return Number.NaN;
+  }
+  const day = ms / MS_PER_DAY;
+  return dayNumberToIso(day) === iso ? day : Number.NaN;
 }
 
 function dayNumberToIso(dayNumber: number): string {
@@ -241,8 +245,22 @@ export function markReelCompleted(
   }
 
   const completedReelIds = [...tutorial.completedReelIds, reelId];
+  const priorAwarded = tutorial.awardedReelIds ?? tutorial.completedReelIds;
+  const alreadyAwarded = priorAwarded.includes(reelId);
+  const awardedReelIds = alreadyAwarded ? priorAwarded : [...priorAwarded, reelId];
+
+  if (alreadyAwarded) {
+    return {
+      state: replaceTutorial(state, videoId, { ...tutorial, completedReelIds, awardedReelIds }),
+      xpEarned: 0,
+      newlyCompleted: true,
+      setCompleted: false,
+      dailyGoalCompleted: false
+    };
+  }
+
   const setSize = Math.max(1, tutorial.planConfig.reelsPerSet);
-  const setCompleted = completedReelIds.length % setSize === 0;
+  const setCompleted = awardedReelIds.length % setSize === 0;
 
   const previous: DailyActivity = state.activityLog[todayIso] ?? {
     dateIso: todayIso,
@@ -262,7 +280,7 @@ export function markReelCompleted(
   };
 
   const nextState: AppState = {
-    ...replaceTutorial(state, videoId, { ...tutorial, completedReelIds }),
+    ...replaceTutorial(state, videoId, { ...tutorial, completedReelIds, awardedReelIds }),
     activityLog: { ...state.activityLog, [todayIso]: activity },
     xp: state.xp + xpEarned
   };
@@ -285,8 +303,10 @@ export function unmarkReelCompleted(state: AppState, videoId: string, reelId: st
   if (!tutorial || !tutorial.completedReelIds.includes(reelId)) {
     return state;
   }
+  const awardedReelIds = tutorial.awardedReelIds ?? [...tutorial.completedReelIds];
   return replaceTutorial(state, videoId, {
     ...tutorial,
+    awardedReelIds,
     completedReelIds: tutorial.completedReelIds.filter((id) => id !== reelId)
   });
 }

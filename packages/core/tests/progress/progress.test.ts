@@ -630,3 +630,35 @@ describe('getTutorialProgressStats', () => {
     });
   });
 });
+
+describe('PR #3 review regression guards', () => {
+  it('uses plan defaults of 5 reels per set and 2.0x filler playback speed', () => {
+    const settings = createDefaultSettings();
+    expect(settings.defaultReelsPerSet).toBe(5);
+    expect(settings.fillerPlaybackRate).toBe(2.0);
+  });
+
+  it('prevents XP farming when a reel is unmarked and marked again', () => {
+    let state = upsertTutorial(createInitialState(), makeTutorial());
+    const first = markReelCompleted(state, 'vid1', 'r1', TODAY);
+    expect(first.xpEarned).toBe(XP_PER_REEL);
+    state = unmarkReelCompleted(first.state, 'vid1', 'r1');
+    const second = markReelCompleted(state, 'vid1', 'r1', TODAY);
+    expect(second.xpEarned).toBe(0);
+    expect(second.state.xp).toBe(XP_PER_REEL);
+    expect(second.state.activityLog[TODAY]?.reelsCompleted).toBe(1);
+  });
+
+  it('ignores impossible calendar dates like 2026-02-30 when computing streaks', () => {
+    const streak = computeStreak(
+      {
+        '2026-02-30': activity('2026-02-30', 3),
+        '2026-03-02': activity('2026-03-02', 2),
+        '2026-03-03': activity('2026-03-03', 1)
+      },
+      '2026-03-03'
+    );
+    expect(streak.currentStreak).toBe(2);
+    expect(streak.longestStreak).toBe(2);
+  });
+});

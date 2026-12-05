@@ -90,7 +90,12 @@ function resolveLocalStorage(): KeyValueStorage | undefined {
  *   Tutorials without a valid `metadata.videoId` are dropped.
  */
 export async function loadAppState(adapter: StorageAdapter, key: string = STATE_STORAGE_KEY): Promise<AppState> {
-  const raw = await adapter.getItem(key);
+  let raw: string | null;
+  try {
+    raw = await adapter.getItem(key);
+  } catch {
+    return createInitialState();
+  }
   if (raw === null) {
     return createInitialState();
   }
@@ -99,15 +104,31 @@ export async function loadAppState(adapter: StorageAdapter, key: string = STATE_
   try {
     parsed = JSON.parse(raw);
   } catch {
+    try {
+      await adapter.setItem(`${key}:corrupt`, raw);
+    } catch {
+      // Ignore backup write failures on quota/blocked storage.
+    }
     return createInitialState();
   }
 
   return normalizeAppState(parsed);
 }
 
-/** Serializes the state as JSON and writes it under `key`. */
+/**
+ * Serializes the state as JSON and writes it under `key`.
+ * Strips `settings.ai.apiKey` so secret API keys are never written to plain-text storage.
+ */
 export async function saveAppState(adapter: StorageAdapter, state: AppState, key: string = STATE_STORAGE_KEY): Promise<void> {
-  await adapter.setItem(key, JSON.stringify(state));
+  const { apiKey: _omittedApiKey, ...safeAi } = state.settings.ai;
+  const persistedState: AppState = {
+    ...state,
+    settings: {
+      ...state.settings,
+      ai: safeAi
+    }
+  };
+  await adapter.setItem(key, JSON.stringify(persistedState));
 }
 
 // ---------------------------------------------------------------------------
@@ -161,7 +182,11 @@ function oneOf<T extends string>(value: unknown, options: readonly T[], fallback
 }
 
 function todayIsoDate(): string {
-  return new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const y = String(now.getFullYear()).padStart(4, '0');
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -211,13 +236,18 @@ function normalizeTutorial(raw: unknown): TutorialRecord | null {
 
   const createdAtIso = str(raw.createdAtIso, new Date().toISOString());
 
-  return {
+  const completedReelIds = asArray(raw.completedReelIds).filter(isString);
+  const awardedReelIds = Array.isArray(raw.awardedReelIds)
+    ? raw.awardedReelIds.filter(isString)
+    : undefined;
+
+  const tutorial: TutorialRecord = {
     metadata: normalizeMetadata(raw.metadata, videoId),
     reels: asArray(raw.reels)
       .map((reel) => normalizeReel(reel, videoId))
       .filter(isDefined),
     planConfig: isRecord(raw.planConfig) ? normalizePlanConfig(raw.planConfig) : defaultPlanConfig(),
-    completedReelIds: asArray(raw.completedReelIds).filter(isString),
+    completedReelIds,
     currentReelIndex: Math.floor(nonNeg(raw.currentReelIndex)),
     currentTimeSec: nonNeg(raw.currentTimeSec),
     watchMode: oneOf<TutorialRecord['watchMode']>(raw.watchMode, WATCH_MODES, 'full'),
@@ -228,6 +258,10 @@ function normalizeTutorial(raw: unknown): TutorialRecord | null {
     createdAtIso,
     updatedAtIso: str(raw.updatedAtIso, createdAtIso)
   };
+  if (awardedReelIds !== undefined) {
+    tutorial.awardedReelIds = awardedReelIds;
+  }
+  return tutorial;
 }
 
 function normalizeMetadata(raw: Json, videoId: string): VideoMetadata {
@@ -279,7 +313,7 @@ function normalizeReel(raw: unknown, videoId: string): ReelSegment | null {
 function normalizePlanConfig(raw: Json): StudyPlanConfig {
   const config: StudyPlanConfig = {
     mode: oneOf<StudyPlanConfig['mode']>(raw.mode, PLAN_MODES, 'days'),
-    reelsPerSet: num(raw.reelsPerSet, createDefaultSettings().defaultReelsPerSet),
+    reelsPerSet: Math.max(1, Math.floor(num(raw.reelsPerSet, createDefaultSettings().defaultReelsPerSet))),
     startDateIso: str(raw.startDateIso, todayIsoDate())
   };
   const targetDays = optionalNum(raw.targetDays);
@@ -338,12 +372,13 @@ function normalizeActivityLog(raw: unknown): Record<string, DailyActivity> {
 function normalizeSettings(raw: unknown): AppSettings {
   const defaults = createDefaultSettings();
   const source: Json = isRecord(raw) ? raw : {};
+  const rawRate = num(source.fillerPlaybackRate, defaults.fillerPlaybackRate);
   return {
-    defaultSegmentSec: num(source.defaultSegmentSec, defaults.defaultSegmentSec),
-    overlapSec: num(source.overlapSec, defaults.overlapSec),
-    defaultReelsPerSet: num(source.defaultReelsPerSet, defaults.defaultReelsPerSet),
+    defaultSegmentSec: Math.max(5, Math.floor(num(source.defaultSegmentSec, defaults.defaultSegmentSec))),
+    overlapSec: Math.max(0, num(source.overlapSec, defaults.overlapSec)),
+    defaultReelsPerSet: Math.max(1, Math.floor(num(source.defaultReelsPerSet, defaults.defaultReelsPerSet))),
     soundEnabled: bool(source.soundEnabled, defaults.soundEnabled),
-    fillerPlaybackRate: num(source.fillerPlaybackRate, defaults.fillerPlaybackRate),
+    fillerPlaybackRate: Math.min(4, Math.max(0.5, rawRate)),
     fillerPanel: normalizeFillerPanel(source.fillerPanel, defaults.fillerPanel),
     ai: normalizeAiConfig(source.ai)
   };

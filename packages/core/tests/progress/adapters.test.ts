@@ -235,7 +235,7 @@ describe('loadAppState', () => {
     expect(tutorial?.currentTimeSec).toBe(0);
     expect(tutorial?.watchMode).toBe('full');
     expect(tutorial?.reelEndBehavior).toBe('auto-advance');
-    expect(tutorial?.planConfig).toEqual(expect.objectContaining({ mode: 'days', reelsPerSet: 3 }));
+    expect(tutorial?.planConfig).toEqual(expect.objectContaining({ mode: 'days', reelsPerSet: 5 }));
   });
 
   it('drops tutorials without a valid metadata.videoId', async () => {
@@ -297,13 +297,15 @@ describe('loadAppState', () => {
 });
 
 describe('saveAppState', () => {
-  it('writes JSON under the default key', async () => {
+  it('writes JSON under the default key and strips settings.ai.apiKey', async () => {
     const adapter = createMemoryStorageAdapter();
     const state = makeRichState();
     await saveAppState(adapter, state);
     const raw = await adapter.getItem(STATE_STORAGE_KEY);
     expect(raw).not.toBeNull();
-    expect(JSON.parse(raw ?? '')).toEqual(JSON.parse(JSON.stringify(state)));
+    const expected = JSON.parse(JSON.stringify(state));
+    delete expected.settings.ai.apiKey;
+    expect(JSON.parse(raw ?? '')).toEqual(expected);
   });
 
   it('writes under a custom key', async () => {
@@ -315,18 +317,39 @@ describe('saveAppState', () => {
 });
 
 describe('save and load round trip', () => {
-  it('restores a full state exactly', async () => {
+  it('restores a full state without persisting secret apiKey', async () => {
     const adapter = createWebLocalStorageAdapter(createFakeStorage());
     const state = makeRichState();
     await saveAppState(adapter, state);
-    await expect(loadAppState(adapter)).resolves.toEqual(state);
+    const expected = structuredClone(state);
+    delete expected.settings.ai.apiKey;
+    await expect(loadAppState(adapter)).resolves.toEqual(expected);
   });
 
-  it('round-trips through the browser localStorage adapter', async () => {
+  it('round-trips through the browser localStorage adapter without apiKey', async () => {
     const adapter = createWebLocalStorageAdapter();
     const state = makeRichState();
     await saveAppState(adapter, state);
-    await expect(loadAppState(adapter)).resolves.toEqual(state);
+    const expected = structuredClone(state);
+    delete expected.settings.ai.apiKey;
+    await expect(loadAppState(adapter)).resolves.toEqual(expected);
+  });
+
+  it('backs up corrupt JSON and recovers cleanly when storage throws', async () => {
+    const adapter = createMemoryStorageAdapter();
+    await adapter.setItem(STATE_STORAGE_KEY, '{broken json');
+    const recovered = await loadAppState(adapter);
+    expect(recovered).toEqual(createInitialState());
+    await expect(adapter.getItem(`${STATE_STORAGE_KEY}:corrupt`)).resolves.toBe('{broken json');
+
+    const throwingAdapter = {
+      getItem: async () => {
+        throw new Error('storage blocked');
+      },
+      setItem: async () => undefined,
+      removeItem: async () => undefined
+    };
+    await expect(loadAppState(throwingAdapter)).resolves.toEqual(createInitialState());
   });
 
   it('keeps the active tutorial and its progress after a reload', async () => {
