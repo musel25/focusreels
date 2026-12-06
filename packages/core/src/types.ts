@@ -4,7 +4,26 @@ export type WatchMode = 'full' | 'smart-speed' | 'essential';
 
 export type ReelEndBehavior = 'auto-advance' | 'loop' | 'pause';
 
-export type SegmentSource = 'fixed' | 'chapters' | 'transcript' | 'ai';
+export type SegmentSource = 'fixed' | 'chapters' | 'transcript' | 'ai' | 'topic-local' | 'topic-ai';
+
+export type SegmentStrategy = 'auto' | 'fixed' | 'topics';
+
+export interface TimeRange {
+  startSec: number;
+  endSec: number;
+}
+
+export interface SegmentConfig {
+  strategy: SegmentStrategy;
+  targetSegmentSec: number;
+  overlapSec: number;
+}
+
+export interface TranscriptCache {
+  videoId: string;
+  fetchedAtIso: string;
+  cues: TranscriptCue[];
+}
 
 export interface YouTubeChapter {
   title: string;
@@ -88,8 +107,13 @@ export interface TutorialRecord {
   metadata: VideoMetadata;
   reels: ReelSegment[];
   planConfig: StudyPlanConfig;
+  segmentConfig?: SegmentConfig;
+  watchedRanges?: TimeRange[];
+  awardedRanges?: TimeRange[];
   completedReelIds: string[];
   awardedReelIds?: string[];
+  transcriptStatus?: 'available' | 'unavailable' | 'unknown';
+  schemaVersion?: 2;
   currentReelIndex: number;
   currentTimeSec: number;
   watchMode: WatchMode;
@@ -103,7 +127,7 @@ export interface FillerPanelSettings {
   enabled: boolean;
   videoId: string;
   presetName: string;
-  position: 'bottom' | 'side';
+  position: 'top' | 'bottom' | 'side';
 }
 
 export interface AIProviderConfig {

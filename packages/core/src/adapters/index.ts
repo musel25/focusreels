@@ -5,25 +5,35 @@ import type {
   DailyActivity,
   FillerPanelSettings,
   ReelSegment,
+  SegmentConfig,
   StepBookmark,
   StorageAdapter,
   StudyPlanConfig,
+  TimeRange,
+  TranscriptCache,
+  TranscriptCue,
   TutorialRecord,
   VideoMetadata,
   YouTubeChapter
 } from '../types.js';
-import { createDefaultSettings, createInitialState } from '../progress/index.js';
+import {
+  createDefaultSettings,
+  createInitialState,
+  sanitizeSegmentConfig
+} from '../progress/index.js';
 
 export const STATE_STORAGE_KEY = 'focusreels:state:v1';
+export const TRANSCRIPT_STORAGE_PREFIX = 'focusreels:transcript:v1:';
 
 export type KeyValueStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 const WATCH_MODES = ['full', 'smart-speed', 'essential'] as const;
 const REEL_END_BEHAVIORS = ['auto-advance', 'loop', 'pause'] as const;
 const RELEVANCE_TAGS = ['core', 'example', 'filler'] as const;
-const SEGMENT_SOURCES = ['fixed', 'chapters', 'transcript', 'ai'] as const;
+const SEGMENT_SOURCES = ['fixed', 'chapters', 'transcript', 'ai', 'topic-local', 'topic-ai'] as const;
+const TRANSCRIPT_STATUSES = ['available', 'unavailable', 'unknown'] as const;
 const PLAN_MODES = ['days', 'minutes-per-day'] as const;
-const FILLER_POSITIONS = ['bottom', 'side'] as const;
+const FILLER_POSITIONS = ['top', 'bottom', 'side'] as const;
 const AI_PROVIDERS = ['none', 'gemini', 'openai-compatible', 'ollama'] as const;
 
 // ---------------------------------------------------------------------------
@@ -131,6 +141,61 @@ export async function saveAppState(adapter: StorageAdapter, state: AppState, key
   await adapter.setItem(key, JSON.stringify(persistedState));
 }
 
+export function transcriptCacheKey(videoId: string): string {
+  return `${TRANSCRIPT_STORAGE_PREFIX}${videoId}`;
+}
+
+export async function saveTranscriptCache(
+  adapter: StorageAdapter,
+  videoId: string,
+  cues: TranscriptCue[],
+  fetchedAtIso: string = new Date().toISOString()
+): Promise<void> {
+  if (!videoId) return;
+  const payload: TranscriptCache = { videoId, fetchedAtIso, cues };
+  await adapter.setItem(transcriptCacheKey(videoId), JSON.stringify(payload));
+}
+
+export async function loadTranscriptCache(
+  adapter: StorageAdapter,
+  videoId: string
+): Promise<TranscriptCue[]> {
+  if (!videoId) return [];
+  let raw: string | null;
+  try {
+    raw = await adapter.getItem(transcriptCacheKey(videoId));
+  } catch {
+    return [];
+  }
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!isRecord(parsed) || !Array.isArray(parsed.cues)) {
+      return [];
+    }
+    return parsed.cues
+      .map((entry): TranscriptCue | null => {
+        if (!isRecord(entry) || !isString(entry.text)) return null;
+        const startSec = optionalNum(entry.startSec);
+        const durationSec = optionalNum(entry.durationSec);
+        if (startSec === undefined || durationSec === undefined) return null;
+        return { startSec: Math.max(0, startSec), durationSec: Math.max(0, durationSec), text: entry.text };
+      })
+      .filter(isDefined);
+  } catch {
+    return [];
+  }
+}
+
+export async function removeTranscriptCache(adapter: StorageAdapter, videoId: string): Promise<void> {
+  if (!videoId) return;
+  try {
+    await adapter.removeItem(transcriptCacheKey(videoId));
+  } catch {
+    // Ignore storage delete errors.
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Normalization helpers
 // ---------------------------------------------------------------------------
@@ -225,6 +290,30 @@ function normalizeTutorials(raw: unknown): Record<string, TutorialRecord> {
   return result;
 }
 
+function normalizeTimeRanges(raw: unknown): TimeRange[] | undefined {
+  if (!Array.isArray(raw)) {
+    return undefined;
+  }
+  const ranges: TimeRange[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    const startSec = optionalNum(item.startSec);
+    const endSec = optionalNum(item.endSec);
+    if (startSec === undefined || endSec === undefined || endSec <= startSec) continue;
+    ranges.push({ startSec: Math.max(0, startSec), endSec: Math.max(0, endSec) });
+  }
+  return ranges;
+}
+
+function normalizeSegmentConfig(raw: unknown): SegmentConfig | undefined {
+  if (!isRecord(raw)) return undefined;
+  return sanitizeSegmentConfig({
+    strategy: isString(raw.strategy) ? (raw.strategy as SegmentConfig['strategy']) : undefined,
+    targetSegmentSec: optionalNum(raw.targetSegmentSec),
+    overlapSec: optionalNum(raw.overlapSec)
+  });
+}
+
 function normalizeTutorial(raw: unknown): TutorialRecord | null {
   if (!isRecord(raw) || !isRecord(raw.metadata)) {
     return null;
@@ -240,6 +329,9 @@ function normalizeTutorial(raw: unknown): TutorialRecord | null {
   const awardedReelIds = Array.isArray(raw.awardedReelIds)
     ? raw.awardedReelIds.filter(isString)
     : undefined;
+  const watchedRanges = normalizeTimeRanges(raw.watchedRanges);
+  const awardedRanges = normalizeTimeRanges(raw.awardedRanges);
+  const segmentConfig = normalizeSegmentConfig(raw.segmentConfig);
 
   const tutorial: TutorialRecord = {
     metadata: normalizeMetadata(raw.metadata, videoId),
@@ -260,6 +352,21 @@ function normalizeTutorial(raw: unknown): TutorialRecord | null {
   };
   if (awardedReelIds !== undefined) {
     tutorial.awardedReelIds = awardedReelIds;
+  }
+  if (watchedRanges !== undefined) {
+    tutorial.watchedRanges = watchedRanges;
+  }
+  if (awardedRanges !== undefined) {
+    tutorial.awardedRanges = awardedRanges;
+  }
+  if (segmentConfig !== undefined) {
+    tutorial.segmentConfig = segmentConfig;
+  }
+  if (raw.transcriptStatus !== undefined) {
+    tutorial.transcriptStatus = oneOf(raw.transcriptStatus, TRANSCRIPT_STATUSES, 'unknown');
+  }
+  if (raw.schemaVersion === 2) {
+    tutorial.schemaVersion = 2;
   }
   return tutorial;
 }

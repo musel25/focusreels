@@ -187,7 +187,7 @@ describe('loadAppState', () => {
         settings: {
           soundEnabled: 'yes',
           fillerPlaybackRate: Number.NaN,
-          fillerPanel: { position: 'top', enabled: 'true' },
+          fillerPanel: { position: 'floating', enabled: 'true' },
           ai: { provider: 'bogus', apiKey: 'secret' }
         }
       })

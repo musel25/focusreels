@@ -470,7 +470,7 @@ describe('updateAppSettings', () => {
       enabled: true,
       videoId: 'n_Dv4JMiwK8',
       presetName: 'Subway Surfers Gameplay',
-      position: 'bottom'
+      position: 'top'
     });
   });
 

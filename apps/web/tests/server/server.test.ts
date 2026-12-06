@@ -211,6 +211,13 @@ describe('parseCaptionXml', () => {
     expect(parseCaptionXml(TIMEDTEXT_XML)).toEqual(DECODED_CUES);
   });
 
+  it('decodes double-encoded YouTube caption entities like &amp;#39;', () => {
+    const xml = '<transcript><text start="0" dur="2">father&amp;#39;s estate &amp;amp; sons</text></transcript>';
+    expect(parseCaptionXml(xml)).toEqual([
+      { startSec: 0, durationSec: 2, text: "father's estate & sons" }
+    ]);
+  });
+
   it('returns an empty list for XML without text elements', () => {
     expect(parseCaptionXml('<transcript></transcript>')).toEqual([]);
   });
@@ -733,5 +740,80 @@ describe('parseSegmentArray', () => {
 
   it('throws when no array is present', () => {
     expect(() => parseSegmentArray('{"segments": 3}')).toThrow(/JSON array/);
+  });
+
+  it('strips <think> blocks and salvages complete objects from a truncated array', () => {
+    const raw =
+      '<think>Let me consider [step 1] and [step 2].</think>{"segments":[{"fromCue":0,"toCue":1,"title":"Intro","relevance":"core"},{"fromCue":2,"toCue":';
+    expect(parseSegmentArray(raw)).toEqual([{ fromCue: 0, toCue: 1, title: 'Intro', relevance: 'core' }]);
+  });
+});
+
+describe('format-3 captions and Innertube fallback', () => {
+  it('parses YouTube format-3 <p t="..." d="..."> XML captions', () => {
+    const xml =
+      '<?xml version="1.0" encoding="utf-8" ?><timedtext format="3"><body><p t="1500" d="2500"><s>First</s> <s>cue</s></p><p t="4000" d="1000">Second</p></body></timedtext>';
+    expect(parseCaptionXml(xml)).toEqual([
+      { startSec: 1.5, durationSec: 2.5, text: 'First cue' },
+      { startSec: 4, durationSec: 1, text: 'Second' }
+    ]);
+  });
+
+  it('falls back to Innertube captions when the watch-page caption URL returns an empty body', async () => {
+    const iosUrl = 'https://www.youtube.com/api/timedtext?v=dQw4w9WgXcQ&lang=en&client=ios';
+    const { fetchImpl, calls } = createMockFetch((url) => {
+      if (url === WATCH_URL) {
+        return textResponse(
+          `${watchPageHtml()}<script>{"INNERTUBE_API_KEY":"fake-key"}</script>`
+        );
+      }
+      if (url === EN_TIMEDTEXT_URL) return textResponse('', 200);
+      if (url.includes('/youtubei/v1/player')) {
+        return jsonResponse({
+          captions: {
+            playerCaptionsTracklistRenderer: {
+              captionTracks: [{ baseUrl: iosUrl, languageCode: 'en' }]
+            }
+          }
+        });
+      }
+      if (url === iosUrl) return textResponse(TIMEDTEXT_XML);
+      return textResponse('not found', 404);
+    });
+
+    const data = await fetchYouTubeVideoData(VIDEO_ID, fetchImpl);
+    expect(data.captionsAvailable).toBe(true);
+    expect(data.cues).toEqual(DECODED_CUES);
+    expect(calls.some((call) => call.url.includes('/youtubei/v1/player'))).toBe(true);
+  });
+
+  it('converts cue-indexed AI topic segments and passes Ollama schema + think:false + num_ctx', async () => {
+    const ollamaReply = {
+      segments: [
+        { fromCue: 0, toCue: 0, title: 'Greeting', summary: 'Quick intro.', relevance: 'filler' },
+        { fromCue: 1, toCue: 1, title: 'Tool setup', summary: 'Learn how to install.', relevance: 'core' }
+      ]
+    };
+    const { fetchImpl, calls } = createMockFetch(() =>
+      jsonResponse({ response: JSON.stringify(ollamaReply) })
+    );
+    const app = createApp({ fetchImpl });
+
+    const res = await postAnalyze(
+      app,
+      analyzeBody({ aiConfig: { provider: 'ollama', baseUrl: 'http://localhost:11434', model: 'qwen3:1.7b' } })
+    );
+    expect(res.status).toBe(200);
+
+    const body = (await res.json()) as AnalyzeBody;
+    expect(body.reels.map((r) => [r.title, r.startSec, r.endSec, r.relevance])).toEqual([
+      ['Greeting', 0, 5, 'filler'],
+      ['Tool setup', 5, 10, 'core']
+    ]);
+
+    const sent = JSON.parse(String(calls[0]?.init?.body)) as Record<string, unknown>;
+    expect(sent.think).toBe(false);
+    expect(typeof sent.format).toBe('object');
+    expect((sent.options as Record<string, unknown>)?.num_ctx).toBeGreaterThanOrEqual(4096);
   });
 });
