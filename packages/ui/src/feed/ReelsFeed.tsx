@@ -1,5 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type TouchEvent as ReactTouchEvent, type WheelEvent as ReactWheelEvent } from 'react';
-import { Bookmark, Check, ChevronUp, Pause, Play, SkipForward, Volume2, VolumeX, Zap } from 'lucide-react';
+import {
+  Bookmark,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Pause,
+  Play,
+  Sparkles,
+  Volume2,
+  VolumeX,
+  Zap
+} from 'lucide-react';
 import {
   formatTimestamp,
   getPlaybackRateForReel,
@@ -54,12 +65,15 @@ const RELEVANCE_BADGES: Record<RelevanceTag, { label: string; className: string 
   filler: { label: 'Filler', className: 'bg-amber-500/15 text-amber-300 ring-amber-400/40' }
 };
 
-const CONTROL_BASE =
-  'inline-flex min-h-11 items-center gap-2 rounded-xl px-3 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 disabled:cursor-not-allowed disabled:opacity-40';
-const CONTROL_IDLE = 'bg-white/5 text-slate-200 hover:bg-white/10';
-const CONTROL_ACTIVE = 'bg-emerald-500/20 text-emerald-200 ring-1 ring-inset ring-emerald-400/50';
+const ACTION_CIRCLE_BASE =
+  'inline-flex size-12 items-center justify-center rounded-full border transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 disabled:cursor-not-allowed disabled:opacity-40';
+const ACTION_CIRCLE_IDLE = 'border-white/10 bg-zinc-900/90 text-zinc-100 hover:bg-zinc-800';
+const ACTION_CIRCLE_ACTIVE =
+  'border-emerald-400/60 bg-emerald-500/20 text-emerald-200 ring-1 ring-inset ring-emerald-400/40';
+const ACTION_CIRCLE_HERO =
+  'border-emerald-300/60 bg-emerald-500 text-zinc-950 shadow-lg shadow-emerald-500/25 hover:bg-emerald-400';
 const SELECT_CLASS =
-  'min-h-11 rounded-xl border border-white/10 bg-slate-900 px-3 text-sm text-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400';
+  'min-h-9 rounded-full border border-white/10 bg-zinc-900/90 px-3 text-xs font-medium text-zinc-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400';
 
 function defaultCreatePlayer(container: HTMLElement): PlayerAdapter {
   return new YouTubeIFramePlayerAdapter(container);
@@ -415,7 +429,10 @@ export function ReelsFeed(props: ReelsFeedProps) {
   const hasPrevious = activeIndex > 0;
   const hasNext = activeIndex < reelCount - 1;
   const completedCount = reels.filter((reel) => completedSet.has(reel.id)).length;
-  const badge = activeReel ? RELEVANCE_BADGES[activeReel.relevance] : undefined;
+  const badge = activeReel ? (RELEVANCE_BADGES[activeReel.relevance] ?? RELEVANCE_BADGES.core) : undefined;
+  const fillerActive = fillerPanel.enabled;
+  const isSideFiller = fillerActive && fillerPanel.position === 'side';
+  const isBottomFiller = fillerActive && fillerPanel.position === 'bottom';
 
   const previousIndices = Array.from(
     { length: Math.min(RAIL_BEFORE, activeIndex) },
@@ -431,22 +448,20 @@ export function ReelsFeed(props: ReelsFeedProps) {
     if (!reel) {
       return null;
     }
-    const reelBadge = RELEVANCE_BADGES[reel.relevance];
+    const reelBadge = RELEVANCE_BADGES[reel.relevance] ?? RELEVANCE_BADGES.core;
     return (
       <button
         key={reel.id}
         type="button"
         onClick={() => onSelectReel(index)}
-        className="flex min-w-0 items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-left transition-colors hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400"
+        className="flex min-w-0 items-center gap-2.5 rounded-full border border-white/10 bg-zinc-900/80 px-3 py-1.5 text-left transition-colors hover:bg-zinc-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400"
       >
-        <span className="w-6 shrink-0 text-xs tabular-nums text-slate-400">{index + 1}</span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm text-slate-100">{reel.title}</span>
-          <span className="block text-xs tabular-nums text-slate-500">{formatTimestamp(reel.startSec)}</span>
-        </span>
-        {completedSet.has(reel.id) ? <Check aria-hidden="true" className="size-4 shrink-0 text-emerald-300" /> : null}
+        <span className="shrink-0 text-xs font-semibold tabular-nums text-zinc-400">{index + 1}</span>
+        <span className="min-w-0 flex-1 truncate text-xs font-medium text-zinc-100">{reel.title}</span>
+        <span className="shrink-0 text-[11px] tabular-nums text-zinc-400">{formatTimestamp(reel.startSec)}</span>
+        {completedSet.has(reel.id) ? <Check aria-hidden="true" className="size-3.5 shrink-0 text-emerald-300" /> : null}
         <span
-          className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${reelBadge.className}`}
+          className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium ring-1 ring-inset ${reelBadge.className}`}
         >
           {reelBadge.label}
         </span>
@@ -454,98 +469,206 @@ export function ReelsFeed(props: ReelsFeedProps) {
     );
   };
 
-  const fillerNode = (
-    <FillerVideoPanel settings={fillerPanel} onChange={onUpdateFillerPanel} />
-  );
+  const fillerNode = <FillerVideoPanel settings={fillerPanel} onChange={onUpdateFillerPanel} compact />;
+
+  const stageWrapperClass = isBottomFiller
+    ? 'mx-auto flex h-[76dvh] min-h-[480px] w-full max-w-[680px] flex-col overflow-hidden rounded-3xl bg-black shadow-2xl ring-1 ring-white/15'
+    : isSideFiller
+      ? 'grid w-full max-w-[1160px] grid-cols-1 overflow-hidden rounded-3xl bg-black shadow-2xl ring-1 ring-white/15 lg:h-[70dvh] lg:min-h-[480px] lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]'
+      : 'relative w-full max-w-[980px] overflow-hidden rounded-3xl bg-black shadow-2xl ring-1 ring-white/15';
+
+  const videoBoxClass = isBottomFiller
+    ? 'relative min-h-0 flex-[60] w-full overflow-hidden bg-black'
+    : isSideFiller
+      ? 'relative aspect-video w-full overflow-hidden bg-black lg:aspect-auto lg:h-full'
+      : 'relative aspect-video w-full max-h-[72dvh] overflow-hidden bg-black';
 
   return (
     <section
       aria-label="Reels feed"
-      className="mx-auto flex w-full max-w-5xl min-w-0 flex-col gap-4 bg-slate-950 px-4 py-4 text-slate-100 sm:px-6"
+      className="mx-auto flex w-full max-w-[1360px] min-w-0 flex-col gap-3 text-zinc-100"
     >
-      <header className="flex items-center justify-between gap-3 text-sm text-slate-400">
-        <span>{reelCount > 0 ? `Reel ${activeIndex + 1} of ${reelCount}` : 'No reels'}</span>
-        <span>
-          {completedCount} of {reelCount} done
-        </span>
-      </header>
+      {/* YouTube Shorts-inspired centerpiece: dominant video stage + floating right action rail + scroll arrows */}
+      <div className="flex w-full min-w-0 flex-col items-center justify-center gap-3 sm:flex-row sm:items-center lg:gap-5">
+        <div className="flex w-full min-w-0 flex-1 flex-col items-center">
+          <div data-testid="shorts-stage" className={stageWrapperClass}>
+            {/* Main tutorial video viewport */}
+            <div data-testid="video-stage" className={videoBoxClass}>
+              <div ref={containerRef} className="absolute inset-0 [&>iframe]:h-full [&>iframe]:w-full" />
+              <div
+                aria-hidden="true"
+                data-testid="gesture-layer"
+                className="absolute inset-0 z-10 flex cursor-pointer items-center justify-center touch-pan-y"
+                onClick={togglePlay}
+                onWheel={handleWheel}
+                onTouchStart={handleTouchStart}
+                onTouchEnd={handleTouchEnd}
+              >
+                {!snapshot.isPlaying && activeReel ? (
+                  <span className="flex size-16 items-center justify-center rounded-full bg-black/55 text-white ring-1 ring-white/25 backdrop-blur-sm transition-transform hover:scale-105">
+                    <Play aria-hidden="true" className="ml-1 size-7 fill-current" />
+                  </span>
+                ) : null}
+              </div>
 
-      <div className="flex min-w-0 flex-col gap-4 lg:flex-row lg:items-start">
-        <div className="flex min-w-0 flex-1 flex-col gap-4">
-          <div className="relative aspect-video w-full overflow-hidden rounded-2xl bg-black shadow-lg ring-1 ring-white/10">
-            <div ref={containerRef} className="absolute inset-0" />
-            <div
-              aria-hidden="true"
-              data-testid="gesture-layer"
-              className="absolute inset-0 z-10 touch-pan-y"
-              onClick={togglePlay}
-              onWheel={handleWheel}
-              onTouchStart={handleTouchStart}
-              onTouchEnd={handleTouchEnd}
-            />
-          </div>
+              {/* Top floating reel counter pill */}
+              <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-2 bg-gradient-to-b from-black/70 via-black/25 to-transparent px-4 py-3">
+                <span className="rounded-full bg-black/60 px-2.5 py-0.5 text-xs font-semibold text-zinc-100 ring-1 ring-white/15 backdrop-blur-sm">
+                  {reelCount > 0 ? `Reel ${activeIndex + 1} of ${reelCount}` : 'No reels'}
+                </span>
+                <span className="rounded-full bg-black/60 px-2.5 py-0.5 text-xs tabular-nums text-zinc-300 ring-1 ring-white/10 backdrop-blur-sm">
+                  {completedCount} of {reelCount} done
+                </span>
+              </div>
 
-          <article aria-live="polite" className="flex min-w-0 flex-col gap-2">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              {badge ? (
-                <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset ${badge.className}`}>
-                  {badge.label}
-                </span>
-              ) : null}
-              {activeReel ? (
-                <span className="text-xs tabular-nums text-slate-400">
-                  {formatTimestamp(activeReel.startSec)} – {formatTimestamp(activeReel.endSec)}
-                </span>
-              ) : null}
-              {isCompleted ? <span className="text-xs font-medium text-emerald-300">Done</span> : null}
+              {/* Bottom gradient overlay with relevance badge, title, summary, and full-bleed scrub bar (YouTube Shorts style) */}
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/90 via-black/60 to-transparent px-4 pb-3 pt-12">
+                <article aria-live="polite" className="min-w-0 space-y-1 pr-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {badge ? (
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset backdrop-blur-sm ${badge.className}`}
+                      >
+                        {badge.label}
+                      </span>
+                    ) : null}
+                    {activeReel ? (
+                      <span className="text-xs font-medium tabular-nums text-zinc-300">
+                        {formatTimestamp(activeReel.startSec)} – {formatTimestamp(activeReel.endSec)}
+                      </span>
+                    ) : null}
+                    {isCompleted ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-xs font-semibold text-emerald-200 ring-1 ring-emerald-400/40 backdrop-blur-sm">
+                        <Check aria-hidden="true" className="size-3" />
+                        Done
+                      </span>
+                    ) : null}
+                  </div>
+                  <h2 className="truncate text-base font-bold text-white drop-shadow sm:text-lg" title={activeReel?.title}>
+                    {activeReel?.title ?? 'No reel selected'}
+                  </h2>
+                  {activeReel?.summary ? (
+                    <p className="truncate text-xs text-zinc-200/90 sm:text-sm">{activeReel.summary}</p>
+                  ) : null}
+                </article>
+
+                <div className="pointer-events-auto mt-2 flex min-w-0 items-center gap-2.5 text-[11px] tabular-nums text-zinc-300">
+                  <span>{formatTimestamp(activeReel ? activeReel.startSec + reelOffsetSec : 0)}</span>
+                  <input
+                    type="range"
+                    aria-label="Reel position"
+                    min={0}
+                    max={reelDurationSec}
+                    step={0.1}
+                    value={reelOffsetSec}
+                    disabled={!activeReel}
+                    onChange={(event) => {
+                      if (activeReel) {
+                        playerRef.current?.seekTo(activeReel.startSec + Number(event.target.value));
+                      }
+                    }}
+                    className="h-1.5 min-w-0 flex-1 cursor-pointer accent-emerald-400"
+                  />
+                  <span>{formatTimestamp(reelDurationSec)}</span>
+                </div>
+              </div>
             </div>
-            <h2 className="truncate text-lg font-semibold sm:text-xl" title={activeReel?.title}>
-              {activeReel?.title ?? 'No reel selected'}
-            </h2>
-            {activeReel?.summary ? <p className="truncate text-sm text-slate-300">{activeReel.summary}</p> : null}
-          </article>
 
-          <div className="flex min-w-0 items-center gap-3 text-xs tabular-nums text-slate-400">
-            <span>{formatTimestamp(activeReel ? activeReel.startSec + reelOffsetSec : 0)}</span>
-            <input
-              type="range"
-              aria-label="Reel position"
-              min={0}
-              max={reelDurationSec}
-              step={0.1}
-              value={reelOffsetSec}
-              disabled={!activeReel}
-              onChange={(event) => {
-                if (activeReel) {
-                  playerRef.current?.seekTo(activeReel.startSec + Number(event.target.value));
-                }
-              }}
-              className="min-w-0 flex-1 accent-emerald-400"
-            />
-            <span>{formatTimestamp(reelDurationSec)}</span>
+            {/* Embedded seamless split-screen filler video when enabled */}
+            {isBottomFiller ? (
+              <div className="min-h-0 flex-[40] w-full border-t border-white/15">{fillerNode}</div>
+            ) : null}
+            {isSideFiller ? (
+              <div className="aspect-video w-full border-t border-white/15 lg:aspect-auto lg:h-full lg:border-l lg:border-t-0">
+                {fillerNode}
+              </div>
+            ) : null}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button type="button" className={`${CONTROL_BASE} ${CONTROL_IDLE}`} onClick={() => navigateBy(-1)} disabled={!hasPrevious}>
-              <ChevronUp aria-hidden="true" className="size-4" />
-              Previous
-            </button>
+          {/* Slim single-line utility bar neatly tucked below the video stage */}
+          <div className="mt-2.5 flex w-full max-w-[980px] flex-wrap items-center justify-between gap-2 px-1 text-xs text-zinc-400">
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="flex items-center gap-1.5">
+                <span className="text-zinc-400">Watch mode</span>
+                <select
+                  aria-label="Watch mode"
+                  value={watchMode}
+                  onChange={(event) => onChangeWatchMode(event.target.value as WatchMode)}
+                  className={SELECT_CLASS}
+                >
+                  {WATCH_MODE_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex items-center gap-1.5">
+                <span className="text-zinc-400">When a reel ends</span>
+                <select
+                  aria-label="When a reel ends"
+                  value={reelEndBehavior}
+                  onChange={(event) => onChangeEndBehavior(event.target.value as ReelEndBehavior)}
+                  className={SELECT_CLASS}
+                >
+                  {END_BEHAVIOR_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <p className="hidden text-[11px] text-zinc-400 md:block">
+              Keys: ↑/↓ reel · Space play · b bookmark · c complete &amp; next
+            </p>
+          </div>
+        </div>
+
+        {/* Right-side YouTube Shorts floating circular action rail */}
+        <div
+          role="group"
+          aria-label="Reel actions"
+          className="flex shrink-0 flex-wrap items-center justify-center gap-2.5 sm:flex-col sm:gap-3"
+        >
+          <div className="flex flex-col items-center gap-1">
             <button
               type="button"
-              className={`${CONTROL_BASE} ${CONTROL_IDLE}`}
+              aria-label="Complete & Next"
+              title="Complete & Next (c)"
+              className={`${ACTION_CIRCLE_BASE} ${ACTION_CIRCLE_HERO}`}
+              onClick={completeAndNext}
+              disabled={!activeReel}
+            >
+              <Check aria-hidden="true" className="size-6 stroke-[2.5]" />
+            </button>
+            <span className="text-[11px] font-medium text-emerald-300">Complete</span>
+          </div>
+
+          <div className="flex flex-col items-center gap-1">
+            <button
+              type="button"
+              aria-label={snapshot.isPlaying ? 'Pause' : 'Play'}
+              title="Play / Pause (Space)"
+              className={`${ACTION_CIRCLE_BASE} ${ACTION_CIRCLE_IDLE}`}
               onClick={togglePlay}
               disabled={!activeReel}
             >
-              {snapshot.isPlaying ? <Pause aria-hidden="true" className="size-4" /> : <Play aria-hidden="true" className="size-4" />}
-              {snapshot.isPlaying ? 'Pause' : 'Play'}
+              {snapshot.isPlaying ? (
+                <Pause aria-hidden="true" className="size-5" />
+              ) : (
+                <Play aria-hidden="true" className="ml-0.5 size-5" />
+              )}
             </button>
-            <button type="button" className={`${CONTROL_BASE} ${CONTROL_IDLE}`} onClick={toggleMute} aria-pressed={snapshot.isMuted}>
-              {snapshot.isMuted ? <VolumeX aria-hidden="true" className="size-4" /> : <Volume2 aria-hidden="true" className="size-4" />}
-              {snapshot.isMuted ? 'Unmute' : 'Mute'}
-            </button>
+            <span className="text-[11px] text-zinc-400">{snapshot.isPlaying ? 'Pause' : 'Play'}</span>
+          </div>
+
+          <div className="flex flex-col items-center gap-1">
             <button
               type="button"
+              aria-label="2x Hold"
               aria-pressed={holding}
+              title="Hold for 2x speed"
               onPointerDown={startHold}
               onPointerUp={endHold}
               onPointerLeave={endHold}
@@ -561,108 +684,121 @@ export function ReelsFeed(props: ReelsFeedProps) {
                   endHold();
                 }
               }}
-              className={`${CONTROL_BASE} ${holding ? CONTROL_ACTIVE : CONTROL_IDLE}`}
+              className={`${ACTION_CIRCLE_BASE} ${holding ? ACTION_CIRCLE_ACTIVE : ACTION_CIRCLE_IDLE}`}
             >
-              <Zap aria-hidden="true" className="size-4" />
-              2x Hold
+              <Zap aria-hidden="true" className="size-5" />
             </button>
-            {onBookmarkReel ? (
-              <button type="button" className={`${CONTROL_BASE} ${CONTROL_IDLE}`} onClick={bookmark} disabled={!activeReel}>
-                <Bookmark aria-hidden="true" className="size-4" />
-                Bookmark
-              </button>
-            ) : null}
-            {onToggleComplete && activeReel ? (
+            <span className="text-[11px] text-zinc-400">2x Hold</span>
+          </div>
+
+          {onBookmarkReel ? (
+            <div className="flex flex-col items-center gap-1">
               <button
                 type="button"
-                aria-pressed={isCompleted}
-                className={`${CONTROL_BASE} ${isCompleted ? CONTROL_ACTIVE : CONTROL_IDLE}`}
-                onClick={() => onToggleComplete(activeReel)}
+                aria-label="Bookmark"
+                title="Save step bookmark (b)"
+                className={`${ACTION_CIRCLE_BASE} ${ACTION_CIRCLE_IDLE}`}
+                onClick={bookmark}
+                disabled={!activeReel}
               >
-                <Check aria-hidden="true" className="size-4" />
-                {isCompleted ? 'Undo done' : 'Mark done'}
+                <Bookmark aria-hidden="true" className="size-5" />
               </button>
-            ) : null}
+              <span className="text-[11px] text-zinc-400">Save</span>
+            </div>
+          ) : null}
+
+          <div className="flex flex-col items-center gap-1">
             <button
               type="button"
-              className={`${CONTROL_BASE} bg-emerald-500/20 text-emerald-100 ring-1 ring-inset ring-emerald-400/50 hover:bg-emerald-500/30`}
-              onClick={completeAndNext}
-              disabled={!activeReel}
-            >
-              <Check aria-hidden="true" className="size-4" />
-              Complete &amp; Next
-            </button>
-            <button type="button" className={`${CONTROL_BASE} ${CONTROL_IDLE}`} onClick={() => navigateBy(1)} disabled={!hasNext}>
-              <SkipForward aria-hidden="true" className="size-4" />
-              Next
-            </button>
-            <button
-              type="button"
+              aria-label="Filler"
               aria-pressed={fillerPanel.enabled}
-              className={`${CONTROL_BASE} ${fillerPanel.enabled ? CONTROL_ACTIVE : CONTROL_IDLE}`}
+              title="Toggle Subway Surfers / split-screen filler"
+              className={`${ACTION_CIRCLE_BASE} ${fillerPanel.enabled ? ACTION_CIRCLE_ACTIVE : ACTION_CIRCLE_IDLE}`}
               onClick={() => onUpdateFillerPanel({ enabled: !fillerPanel.enabled })}
             >
-              Filler
+              <Sparkles aria-hidden="true" className="size-5" />
             </button>
+            <p aria-hidden="true" className="text-[11px] text-zinc-400">Filler</p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="flex items-center gap-2 text-xs text-slate-400">
-              <span>Watch mode</span>
-              <select
-                aria-label="Watch mode"
-                value={watchMode}
-                onChange={(event) => onChangeWatchMode(event.target.value as WatchMode)}
-                className={SELECT_CLASS}
+          {onToggleComplete && activeReel ? (
+            <div className="flex flex-col items-center gap-1">
+              <button
+                type="button"
+                aria-label={isCompleted ? 'Undo done' : 'Mark done'}
+                aria-pressed={isCompleted}
+                className={`${ACTION_CIRCLE_BASE} ${isCompleted ? ACTION_CIRCLE_ACTIVE : ACTION_CIRCLE_IDLE}`}
+                onClick={() => onToggleComplete(activeReel)}
               >
-                {WATCH_MODE_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="flex items-center gap-2 text-xs text-slate-400">
-              <span>When a reel ends</span>
-              <select
-                aria-label="When a reel ends"
-                value={reelEndBehavior}
-                onChange={(event) => onChangeEndBehavior(event.target.value as ReelEndBehavior)}
-                className={SELECT_CLASS}
-              >
-                {END_BEHAVIOR_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+                <Check aria-hidden="true" className="size-5" />
+              </button>
+              <span className="text-[11px] text-zinc-400">{isCompleted ? 'Undo' : 'Done'}</span>
+            </div>
+          ) : null}
+
+          <div className="flex flex-col items-center gap-1">
+            <button
+              type="button"
+              aria-label={snapshot.isMuted ? 'Unmute' : 'Mute'}
+              aria-pressed={snapshot.isMuted}
+              className={`${ACTION_CIRCLE_BASE} ${snapshot.isMuted ? ACTION_CIRCLE_ACTIVE : ACTION_CIRCLE_IDLE}`}
+              onClick={toggleMute}
+            >
+              {snapshot.isMuted ? <VolumeX aria-hidden="true" className="size-5" /> : <Volume2 aria-hidden="true" className="size-5" />}
+            </button>
+            <span className="text-[11px] text-zinc-400">{snapshot.isMuted ? 'Muted' : 'Sound'}</span>
           </div>
-
-          <p className="hidden text-xs text-slate-500 sm:block">
-            Keys: ↑ or k previous, ↓ or j next, Space play or pause, b bookmark, c complete and next.
-          </p>
-
-          {fillerPanel.position === 'bottom' ? fillerNode : null}
         </div>
 
-        <aside aria-label="Reel rail" className="flex min-w-0 flex-col gap-3 lg:w-72 lg:shrink-0">
-          {fillerPanel.position === 'side' ? fillerNode : null}
-          {previousIndices.length > 0 ? (
-            <h3 className="text-xs font-medium uppercase tracking-wide text-slate-500">Previous</h3>
-          ) : null}
-          <nav aria-label="Reel list" className="flex flex-col gap-2">
-            {previousIndices.map(renderRailItem)}
-          </nav>
-          {upcomingIndices.length > 0 ? (
-            <h3 className="text-xs font-medium uppercase tracking-wide text-slate-500">Up next</h3>
-          ) : null}
-          <nav aria-label="Upcoming reels" className="flex flex-col gap-2">
-            {upcomingIndices.map(renderRailItem)}
-          </nav>
-          {reelCount === 0 ? <p className="text-sm text-slate-400">No reels yet.</p> : null}
-        </aside>
+        {/* Far-right vertical Shorts scroll arrows (Previous ↑ / Next ↓) */}
+        <div
+          role="group"
+          aria-label="Scroll reels"
+          className="flex shrink-0 flex-row items-center gap-2 sm:flex-col sm:gap-3"
+        >
+          <button
+            type="button"
+            aria-label="Previous"
+            title="Previous reel (↑)"
+            className={`${ACTION_CIRCLE_BASE} ${ACTION_CIRCLE_IDLE}`}
+            onClick={() => navigateBy(-1)}
+            disabled={!hasPrevious}
+          >
+            <ChevronUp aria-hidden="true" className="size-6" />
+          </button>
+          <button
+            type="button"
+            aria-label="Next"
+            title="Next reel (↓)"
+            className={`${ACTION_CIRCLE_BASE} ${ACTION_CIRCLE_IDLE}`}
+            onClick={() => navigateBy(1)}
+            disabled={!hasNext}
+          >
+            <ChevronDown aria-hidden="true" className="size-6" />
+          </button>
+        </div>
       </div>
+
+      {/* Sleek single-row horizontal Up Next / Previous strip below stage (never squishes the video!) */}
+      <aside aria-label="Reel rail" className="mx-auto flex w-full max-w-[980px] min-w-0 flex-col gap-2 pt-1">
+        {previousIndices.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">Previous</h3>
+            <nav aria-label="Reel list" className="flex flex-wrap gap-1.5">
+              {previousIndices.map(renderRailItem)}
+            </nav>
+          </div>
+        ) : null}
+        {upcomingIndices.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">Up next</h3>
+            <nav aria-label="Upcoming reels" className="grid w-full grid-cols-1 gap-1.5 sm:grid-cols-3">
+              {upcomingIndices.map(renderRailItem)}
+            </nav>
+          </div>
+        ) : null}
+        {reelCount === 0 ? <p className="text-sm text-zinc-400">No reels yet.</p> : null}
+      </aside>
     </section>
   );
 }

@@ -392,9 +392,12 @@ test.describe('Journey 2: bookmarks and reload persistence', () => {
     await drawer.getByRole('button', { name: 'Save Step', exact: true }).click();
     await expect(drawer.getByRole('heading', { name: 'Saved steps (1)', exact: true })).toBeVisible();
 
-    // Move forward, then jump back to the saved step.
+    // Close the slide-over dialog with Escape, move forward, then reopen and jump back.
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: 'Saved bookmarks' })).toHaveCount(0);
     await completeWithKey(page);
     await expect(progressPanel(page).getByText(`Reel 4 / ${DEMO_REEL_COUNT}`, { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Bookmarks (1)', exact: true }).click();
     await drawer.getByRole('button', { name: new RegExp(`^Jump to ${DEMO_THIRD_REEL_TITLE} at`) }).click();
     await expect(progressPanel(page).getByText(`Reel 3 / ${DEMO_REEL_COUNT}`, { exact: true })).toBeVisible();
   });
@@ -632,5 +635,34 @@ test.describe('Journey 5: mobile viewport 390x844', () => {
     await expect(reelsFeed(page).getByRole('button', { name: 'Play', exact: true })).toBeVisible();
 
     await expectNoHorizontalOverflow(page);
+  });
+});
+
+// -----------------------------------------------------------------------------
+// Journey 6: Desktop YouTube Shorts theater stage dominance
+// -----------------------------------------------------------------------------
+
+test.describe('Journey 6: desktop Shorts theater stage', () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test('makes the video stage the centerpiece and embeds split-screen filler cleanly', async ({ page }) => {
+    await openApp(page);
+    await loadDemo(page);
+
+    const videoStage = page.getByTestId('video-stage');
+    await expect(videoStage).toBeVisible();
+    const box = await videoStage.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.width, 'video stage dominates desktop width').toBeGreaterThanOrEqual(700);
+    expect(box!.height, 'video stage has generous theater height').toBeGreaterThanOrEqual(380);
+    expect(box!.y + box!.height, 'video stage fits cleanly above the fold').toBeLessThanOrEqual(820);
+
+    // Toggle split-screen filler and confirm it embeds directly inside shorts-stage.
+    await reelsFeed(page).getByRole('button', { name: 'Filler', exact: true }).click();
+    const shortsStage = page.getByTestId('shorts-stage');
+    await expect(shortsStage.getByRole('region', { name: 'Filler video' })).toBeVisible();
+    const stageBox = await shortsStage.boundingBox();
+    expect(stageBox).not.toBeNull();
+    expect(stageBox!.y + stageBox!.height, 'split-screen stage fits comfortably in viewport').toBeLessThanOrEqual(900);
   });
 });

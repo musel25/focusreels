@@ -661,13 +661,14 @@ describe('FillerVideoPanel', () => {
 });
 
 describe('ReelsFeed filler integration', () => {
-  it('renders the filler iframe in the rail when position is side and enabled', () => {
+  it('renders the filler iframe inside the Shorts split stage when position is side and enabled', () => {
     const { container } = renderFeed({
       fillerPanel: { ...FILLER_OFF, enabled: true, position: 'side' }
     });
 
-    const rail = screen.getByRole('complementary', { name: 'Reel rail' });
-    expect(rail.querySelector('iframe')).not.toBeNull();
+    const stage = screen.getByTestId('shorts-stage');
+    expect(stage.querySelector('iframe')).not.toBeNull();
+    expect(screen.getByRole('region', { name: 'Filler video' })).toHaveAttribute('data-position', 'side');
     expect(container.querySelectorAll('iframe')).toHaveLength(1);
   });
 
