@@ -68,6 +68,9 @@ export class HtmlVideoPlayerAdapter implements PlayerAdapter {
   }
 
   play(): void {
+    if (this.destroyed) {
+      return;
+    }
     const result: unknown = this.video.play();
     if (isPromiseLike(result)) {
       // Browsers reject play() when autoplay is blocked or pause() interrupts it.
@@ -77,6 +80,9 @@ export class HtmlVideoPlayerAdapter implements PlayerAdapter {
   }
 
   pause(): void {
+    if (this.destroyed) {
+      return;
+    }
     this.video.pause();
   }
 

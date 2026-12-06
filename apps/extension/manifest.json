@@ -4,12 +4,5 @@
   "version": "0.1.0",
   "description": "Turns long YouTube tutorials into short reels with study plans.",
   "permissions": ["storage"],
-  "host_permissions": ["https://www.youtube.com/*"],
-  "content_scripts": [
-    {
-      "matches": ["https://www.youtube.com/watch*"],
-      "js": ["content.js"],
-      "run_at": "document_idle"
-    }
-  ]
+  "host_permissions": ["https://www.youtube.com/*"]
 }

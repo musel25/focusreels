@@ -19,8 +19,9 @@ export function readWatchPageMetadata(doc: Document, url: string): VideoMetadata
     return null;
   }
 
+  const isAdShowing = Boolean(doc.querySelector('#movie_player.ad-showing'));
   const video = findMainVideoElement(doc);
-  const duration = video?.duration;
+  const duration = isAdShowing ? 0 : video?.duration;
 
   return {
     videoId: parsed.videoId,
@@ -40,6 +41,10 @@ export function findMainVideoElement(doc: Document): HTMLVideoElement | null {
 }
 
 function readTitle(doc: Document): string {
+  const watchHeading = doc.querySelector('h1.ytd-watch-metadata')?.textContent?.trim();
+  if (watchHeading) {
+    return watchHeading;
+  }
   const heading = doc.querySelector('h1')?.textContent?.trim();
   if (heading) {
     return heading;

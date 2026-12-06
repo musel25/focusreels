@@ -38,7 +38,7 @@ import { HtmlVideoPlayerAdapter, findMainVideoElement, readWatchPageMetadata } f
 const video = findMainVideoElement(document);
 if (video) {
   const player = new HtmlVideoPlayerAdapter(video);
-  const rate = getPlaybackRateForReel(reel, 'smart-speed'); // 2 for filler reels
+  const rate = getPlaybackRateForReel(reel, tutorial.watchMode, 1, settings.fillerPlaybackRate);
   player.setPlaybackRate(rate);
   const unsubscribe = player.onStateChange((state) => console.log(state.currentTimeSec));
   // Later: unsubscribe(); player.destroy();
@@ -70,9 +70,10 @@ npm run typecheck --workspace=@focusreels/extension
 
 ## Manifest
 
-`manifest.json` declares MV3, the `storage` permission, the
-`https://www.youtube.com/*` host permission, and a content script for
-`https://www.youtube.com/watch*`.
+`manifest.json` declares MV3, the `storage` permission, and the
+`https://www.youtube.com/*` host permission.
 
-The content script points to `content.js`. No bundler step emits that file yet.
-Until a bundler step exists, Chrome cannot load this folder unchanged.
+When you add a bundler step (for example, Vite or esbuild emitting `content.js`),
+register `content_scripts` matching `https://www.youtube.com/*` and listen for
+YouTube's `yt-navigate-finish` SPA event so navigating from the home page to `/watch`
+activates FocusReels reliably.
