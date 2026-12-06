@@ -545,3 +545,70 @@ describe('AISettingsModal', () => {
     expect(handlers.onSave).not.toHaveBeenCalled();
   });
 });
+
+describe('StudyPlanPanel re-split & topics form', () => {
+  it('validates invalid length, renders live preview, submits request, and fires one-shot focus callback', async () => {
+    const user = userEvent.setup();
+    const onApplyResplit = vi.fn();
+    const onResplitFocused = vi.fn();
+    const onPreviewResplit = vi.fn(() => ({
+      reelsBefore: 10,
+      reelsAfter: 5,
+      completedBefore: 3,
+      completedAfter: 1,
+      frozenCount: 0,
+      reopenedCount: 2,
+      bookmarkCount: 1,
+      bookmarksRemapped: 1,
+      resumeReelNumber: 2,
+      resumeTimeSec: 180
+    }));
+
+    const tutorial = makeTutorial('vid12345678', 'Test Tutorial', makeReels('vid12345678', 10));
+    const plan = createStudyPlan({
+      videoId: tutorial.metadata.videoId,
+      reels: tutorial.reels,
+      completedReelIds: tutorial.completedReelIds,
+      config: tutorial.planConfig,
+      todayIso: TODAY
+    });
+
+    render(
+      <StudyPlanPanel
+        tutorial={tutorial}
+        plan={plan}
+        todayIso={TODAY}
+        onReplan={vi.fn()}
+        onChangeWatchMode={vi.fn()}
+        onRunAIAnalysis={vi.fn()}
+        onOpenAISettings={vi.fn()}
+        onJumpToReel={vi.fn()}
+        onPreviewResplit={onPreviewResplit}
+        onApplyResplit={onApplyResplit}
+        focusResplitOnMount
+        onResplitFocused={onResplitFocused}
+      />
+    );
+
+    expect(onResplitFocused).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/Preview: 10 → 5 reels/)).toBeInTheDocument();
+
+    const lengthInput = screen.getByLabelText('Length (seconds)');
+    await user.clear(lengthInput);
+    await user.type(lengthInput, '5');
+    await user.click(screen.getByRole('button', { name: 'Apply new split' }));
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/15 to 600/);
+    expect(lengthInput).toHaveAttribute('aria-invalid', 'true');
+    expect(onApplyResplit).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: '2m' }));
+    await user.click(screen.getByRole('button', { name: 'Apply new split' }));
+
+    expect(onApplyResplit).toHaveBeenCalledWith({
+      mode: 'resplit-all',
+      segmentConfig: { strategy: 'auto', targetSegmentSec: 120, overlapSec: 0 },
+      resetProgress: false
+    });
+  });
+});

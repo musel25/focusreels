@@ -32,7 +32,8 @@ export interface StudyPlanPanelProps {
   onPreviewResplit?: (request: ResplitRequest) => ResplitPreview;
   onApplyResplit?: (request: ResplitRequest) => void;
   hasTranscriptOrChapters?: boolean;
-  resplitFocusToken?: number;
+  focusResplitOnMount?: boolean;
+  onResplitFocused?: () => void;
   resplitNotice?: string | null;
 }
 
@@ -110,7 +111,8 @@ export function StudyPlanPanel({
   onPreviewResplit,
   onApplyResplit,
   hasTranscriptOrChapters = true,
-  resplitFocusToken = 0,
+  focusResplitOnMount = false,
+  onResplitFocused,
   resplitNotice = null
 }: StudyPlanPanelProps) {
   const baseId = useId();
@@ -141,15 +143,18 @@ export function StudyPlanPanel({
   const [resplitError, setResplitError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (resplitFocusToken > 0 && resplitRef.current) {
+    if (focusResplitOnMount && resplitRef.current) {
       resplitRef.current.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
       const firstInput = resplitRef.current.querySelector<HTMLElement>('input, button');
       firstInput?.focus();
+      onResplitFocused?.();
     }
-  }, [resplitFocusToken]);
+  }, [focusResplitOnMount, onResplitFocused]);
 
   const parsedTargetSec = readWholeNumber(splitTargetText, MIN_RESPLIT_SEC, MAX_RESPLIT_SEC);
   const parsedOverlapSec = readWholeNumber(splitOverlapText, 0, MAX_OVERLAP_SEC);
+  const maxAllowedOverlap = parsedTargetSec !== null ? Math.min(MAX_OVERLAP_SEC, Math.floor(parsedTargetSec / 2)) : MAX_OVERLAP_SEC;
+  const overlapWasClamped = parsedOverlapSec !== null && parsedOverlapSec > maxAllowedOverlap;
 
   const resplitRequest: ResplitRequest | null = useMemo(() => {
     if (parsedTargetSec === null || parsedOverlapSec === null) return null;
@@ -359,6 +364,7 @@ export function StudyPlanPanel({
         <form
           ref={resplitRef}
           onSubmit={handleResplitSubmit}
+          noValidate
           aria-labelledby={`${baseId}-resplit`}
           className={sectionClass}
         >
@@ -366,7 +372,7 @@ export function StudyPlanPanel({
             Reel split &amp; topics
           </h3>
           <p className="mt-1.5 text-sm text-zinc-400">
-            Change reel length or switch to topic-based reels at any time. Your watched time, position, bookmarks, and XP stay safe.
+            Change reel length or switch to topic-based reels at any time. Completed reel spans, playback position, bookmarks, and XP are preserved. Checkmarks update when a new reel covers at least 80% of completed spans.
           </p>
 
           <fieldset className="mt-3">
@@ -437,6 +443,8 @@ export function StudyPlanPanel({
                   inputMode="numeric"
                   value={splitTargetText}
                   onChange={(event) => setSplitTargetText(event.target.value)}
+                  aria-invalid={resplitError !== null && parsedTargetSec === null}
+                  aria-describedby={resplitError ? `${baseId}-resplit-error` : undefined}
                   className="w-28 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-sm text-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
                 />
               </div>
@@ -448,14 +456,21 @@ export function StudyPlanPanel({
                   id={`${baseId}-split-overlap`}
                   type="number"
                   min={0}
-                  max={MAX_OVERLAP_SEC}
+                  max={maxAllowedOverlap}
                   inputMode="numeric"
                   value={splitOverlapText}
                   onChange={(event) => setSplitOverlapText(event.target.value)}
+                  aria-invalid={resplitError !== null && parsedOverlapSec === null}
+                  aria-describedby={resplitError ? `${baseId}-resplit-error` : undefined}
                   className="w-28 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-sm text-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
                 />
               </div>
             </div>
+            {overlapWasClamped ? (
+              <p className="text-xs text-zinc-400">
+                {`Overlap is capped at ${maxAllowedOverlap}s (half the target length).`}
+              </p>
+            ) : null}
           </div>
 
           <fieldset className="mt-3">
@@ -505,7 +520,7 @@ export function StudyPlanPanel({
           ) : null}
 
           {resplitError ? (
-            <p role="alert" className="mt-2 text-sm text-amber-300">
+            <p id={`${baseId}-resplit-error`} role="alert" className="mt-2 text-sm text-amber-300">
               {resplitError}
             </p>
           ) : null}

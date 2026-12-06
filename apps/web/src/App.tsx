@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   addStepBookmark,
   computeStreak,
@@ -165,7 +165,7 @@ export function App(props: AppProps = {}) {
   const [aiError, setAiError] = useState<string | null>(null);
   const [importBusy, setImportBusy] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
-  const [resplitFocusToken, setResplitFocusToken] = useState(0);
+  const [pendingResplitFocus, setPendingResplitFocus] = useState(false);
   const [resplitNotice, setResplitNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -182,8 +182,8 @@ export function App(props: AppProps = {}) {
         const activeId = loaded.activeVideoId;
         if (activeId) {
           const cachedCues = await loadTranscriptCache(storage, activeId);
-          if (!cancelled && cachedCues.length > 0) {
-            setCuesByVideo((prev) => ({ ...prev, [activeId]: cachedCues }));
+          if (!cancelled && cachedCues.length > 0 && Object.hasOwn(stateRef.current.tutorials, activeId)) {
+            setCuesByVideo((prev) => (prev[activeId] ? prev : { ...prev, [activeId]: cachedCues }));
           }
         }
       })
@@ -220,6 +220,10 @@ export function App(props: AppProps = {}) {
     setView(nextView);
     if (nextView !== 'watch') {
       setBookmarksOpen(false);
+    }
+    if (nextView !== 'plan') {
+      setResplitNotice(null);
+      setPendingResplitFocus(false);
     }
   }
 
@@ -416,40 +420,46 @@ export function App(props: AppProps = {}) {
     selectVisibleReel(index);
   }
 
-  function stateWithLatestPlayback(base: AppState, active: TutorialRecord): AppState {
-    if (!playback || !activeReel || playback.reelId !== activeReel.id) {
-      return base;
-    }
-    return updatePlaybackPosition(base, active.metadata.videoId, storedFullIndex, playback.timeSec);
-  }
+  const stateWithLatestPlayback = useCallback(
+    (base: AppState, active: TutorialRecord): AppState => {
+      if (!playback || !activeReel || playback.reelId !== activeReel.id) {
+        return base;
+      }
+      return updatePlaybackPosition(base, active.metadata.videoId, storedFullIndex, playback.timeSec);
+    },
+    [activeReel, playback, storedFullIndex]
+  );
 
-  function handlePreviewResplit(request: ResplitRequest): ResplitPreview {
-    const current = stateRef.current;
-    const active = tutorialOf(current);
-    if (!active) {
-      return {
-        reelsBefore: 0,
-        reelsAfter: 0,
-        completedBefore: 0,
-        completedAfter: 0,
-        frozenCount: 0,
-        reopenedCount: 0,
-        bookmarkCount: 0,
-        bookmarksRemapped: 0,
-        resumeReelNumber: 1,
-        resumeTimeSec: 0
-      };
-    }
-    const cues = cuesByVideo[active.metadata.videoId] ?? [];
-    const synced = stateWithLatestPlayback(current, active);
-    return previewResplit(
-      synced,
-      active.metadata.videoId,
-      request,
-      makeTutorialReelGenerator(active, cues),
-      new Date().toISOString()
-    );
-  }
+  const handlePreviewResplit = useCallback(
+    (request: ResplitRequest): ResplitPreview => {
+      const current = stateRef.current;
+      const active = tutorialOf(current);
+      if (!active) {
+        return {
+          reelsBefore: 0,
+          reelsAfter: 0,
+          completedBefore: 0,
+          completedAfter: 0,
+          frozenCount: 0,
+          reopenedCount: 0,
+          bookmarkCount: 0,
+          bookmarksRemapped: 0,
+          resumeReelNumber: 1,
+          resumeTimeSec: 0
+        };
+      }
+      const cues = cuesByVideo[active.metadata.videoId] ?? [];
+      const synced = stateWithLatestPlayback(current, active);
+      return previewResplit(
+        synced,
+        active.metadata.videoId,
+        request,
+        makeTutorialReelGenerator(active, cues),
+        new Date().toISOString()
+      );
+    },
+    [cuesByVideo, stateWithLatestPlayback]
+  );
 
   function handleApplyResplit(request: ResplitRequest): void {
     const current = stateRef.current;
@@ -472,16 +482,20 @@ export function App(props: AppProps = {}) {
     const updated = outcome.state.tutorials[videoId];
     setResplitNotice(
       updated
-        ? `Updated to ${updated.reels.length} reels. Progress and XP preserved.`
+        ? `Updated to ${updated.reels.length} reels (${updated.completedReelIds.length} completed kept). Progress and XP preserved.`
         : 'Split updated.'
     );
   }
 
   function openResplitFromWatch(): void {
     setResplitNotice(null);
-    setResplitFocusToken((n) => n + 1);
+    setPendingResplitFocus(true);
     selectView('plan');
   }
+
+  const clearPendingResplitFocus = useCallback(() => {
+    setPendingResplitFocus(false);
+  }, []);
 
   async function runAiAnalysis(): Promise<void> {
     const current = stateRef.current;
@@ -583,8 +597,8 @@ export function App(props: AppProps = {}) {
     setView('watch');
     if (!cuesByVideo[videoId]) {
       void loadTranscriptCache(storage, videoId).then((cachedCues) => {
-        if (cachedCues.length > 0) {
-          setCuesByVideo((prev) => ({ ...prev, [videoId]: cachedCues }));
+        if (cachedCues.length > 0 && Object.hasOwn(stateRef.current.tutorials, videoId)) {
+          setCuesByVideo((prev) => (prev[videoId] ? prev : { ...prev, [videoId]: cachedCues }));
         }
       });
     }
@@ -755,7 +769,8 @@ export function App(props: AppProps = {}) {
         hasTranscriptOrChapters={
           cachedCues.length > 0 || (tutorial.metadata.chapters?.length ?? 0) > 0
         }
-        resplitFocusToken={resplitFocusToken}
+        focusResplitOnMount={pendingResplitFocus}
+        onResplitFocused={clearPendingResplitFocus}
         resplitNotice={resplitNotice}
       />
     );

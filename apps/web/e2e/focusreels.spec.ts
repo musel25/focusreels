@@ -711,11 +711,12 @@ test.describe('Journey 7: re-split and topic-based segmentation', () => {
     await resplitForm.getByRole('button', { name: 'Apply new split' }).click();
     await expect(resplitForm.getByText(/Progress and XP preserved/)).toBeVisible();
 
-    // Return to Watch: XP and bookmark are preserved and reel count changed.
+    // Return to Watch: XP, completed progress, and bookmark are preserved and reel count changed.
     await page.getByRole('tab', { name: 'Watch' }).click();
     await expect(progressPanel(page).getByText('30 XP', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Bookmarks (1)' })).toBeVisible();
     await expect(reelsFeed(page).getByText(/Reel \d+ of 8/)).toBeVisible();
+    await expect(reelsFeed(page).getByText(/1 of 8 done/)).toBeVisible();
 
     // Switch to Topics (concepts) mode and verify it applies cleanly.
     await reelsFeed(page).getByRole('button', { name: 'Re-split', exact: true }).click();
