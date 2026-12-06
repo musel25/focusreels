@@ -26,6 +26,7 @@ import {
   type WatchMode
 } from '@focusreels/core';
 import { FillerVideoPanel } from './FillerVideoPanel.js';
+import { normalizePlaybackSpeed, PLAYBACK_SPEED_STEPS, stepPlaybackSpeed } from './speed.js';
 import { YouTubeIFramePlayerAdapter } from './youtube-iframe-adapter.js';
 
 /** A reel counts as ended this many seconds before its end time. */
@@ -38,23 +39,8 @@ const WHEEL_THRESHOLD_PX = 30;
 const WHEEL_DEBOUNCE_MS = 450;
 const SWIPE_THRESHOLD_PX = 50;
 const HOLD_RATE = 2;
-const VIDEO_SPEED_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 const RAIL_BEFORE = 2;
 const RAIL_AFTER = 3;
-
-function stepVideoSpeed(current: number, delta: -1 | 1): number {
-  let closestIdx = 0;
-  let bestDiff = Infinity;
-  for (let i = 0; i < VIDEO_SPEED_STEPS.length; i += 1) {
-    const diff = Math.abs(VIDEO_SPEED_STEPS[i]! - current);
-    if (diff < bestDiff) {
-      bestDiff = diff;
-      closestIdx = i;
-    }
-  }
-  const nextIdx = Math.min(VIDEO_SPEED_STEPS.length - 1, Math.max(0, closestIdx + delta));
-  return VIDEO_SPEED_STEPS[nextIdx]!;
-}
 
 const INITIAL_SNAPSHOT: PlayerStateSnapshot = {
   isReady: false,
@@ -213,10 +199,10 @@ export function ReelsFeed(props: ReelsFeedProps) {
   const wheelLockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touchStartYRef = useRef<number | null>(null);
 
-  const baseRate = clamp(requestedPlaybackRate ?? localBaseRate, 0.5, 2);
+  const baseRate = normalizePlaybackSpeed(requestedPlaybackRate ?? localBaseRate);
   const setBaseRate = useCallback(
     (nextRate: number) => {
-      const clamped = clamp(nextRate, 0.5, 2);
+      const clamped = normalizePlaybackSpeed(nextRate);
       setLocalBaseRate(clamped);
       onChangePlaybackRate?.(clamped);
     },
@@ -225,21 +211,20 @@ export function ReelsFeed(props: ReelsFeedProps) {
 
   const effectiveFillerRate = Math.max(baseRate, fillerPlaybackRate ?? 2);
   const playbackRate = activeReel
-    ? getPlaybackRateForReel(
-        activeReel,
-        watchMode,
-        holding ? Math.max(HOLD_RATE, Math.min(2, baseRate + 0.5)) : baseRate,
-        effectiveFillerRate
-      )
+    ? getPlaybackRateForReel(activeReel, watchMode, holding ? HOLD_RATE : baseRate, effectiveFillerRate)
     : baseRate;
+
+  const canFullscreen =
+    typeof document !== 'undefined' &&
+    (document.fullscreenEnabled !== false);
 
   const toggleFullscreen = useCallback(() => {
     const stage = stageRef.current;
     if (!stage) return;
     if (document.fullscreenElement) {
-      void document.exitFullscreen?.();
-    } else {
-      void stage.requestFullscreen?.();
+      Promise.resolve(document.exitFullscreen?.()).catch(() => undefined);
+    } else if (typeof stage.requestFullscreen === 'function') {
+      Promise.resolve(stage.requestFullscreen()).catch(() => undefined);
     }
   }, []);
 
@@ -455,11 +440,11 @@ export function ReelsFeed(props: ReelsFeedProps) {
           break;
         case '[':
           event.preventDefault();
-          setBaseRate(stepVideoSpeed(baseRate, -1));
+          setBaseRate(stepPlaybackSpeed(baseRate, -1));
           break;
         case ']':
           event.preventDefault();
-          setBaseRate(stepVideoSpeed(baseRate, 1));
+          setBaseRate(stepPlaybackSpeed(baseRate, 1));
           break;
         case 'f':
         case 'F':
@@ -612,6 +597,19 @@ export function ReelsFeed(props: ReelsFeedProps) {
                 ) : null}
               </div>
 
+              {/* On-screen Exit Fullscreen button when viewing the stage in fullscreen */}
+              {isFullscreen ? (
+                <button
+                  type="button"
+                  aria-label="Exit fullscreen"
+                  onClick={toggleFullscreen}
+                  className="absolute right-3 top-3 z-30 inline-flex min-h-9 items-center gap-1.5 rounded-full border border-white/20 bg-black/75 px-3 text-xs font-semibold text-white backdrop-blur hover:bg-black/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400"
+                >
+                  <Minimize2 aria-hidden="true" className="size-4" />
+                  Exit fullscreen
+                </button>
+              ) : null}
+
               {/* Bottom gradient overlay: reel counter, relevance badge, title, summary, and full-bleed scrub bar.
                   Top edge stays completely clear so a top filler video touches the tutorial video with 0px seam. */}
               <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-4 pb-2.5 pt-8">
@@ -688,8 +686,8 @@ export function ReelsFeed(props: ReelsFeedProps) {
                   type="button"
                   aria-label="Slower video"
                   title="Slower ([)"
-                  disabled={baseRate <= VIDEO_SPEED_STEPS[0]}
-                  onClick={() => setBaseRate(stepVideoSpeed(baseRate, -1))}
+                  disabled={baseRate <= PLAYBACK_SPEED_STEPS[0]}
+                  onClick={() => setBaseRate(stepPlaybackSpeed(baseRate, -1))}
                   className="inline-flex size-8 items-center justify-center rounded-full text-sm font-bold hover:bg-white/10 disabled:opacity-35"
                 >
                   −
@@ -703,12 +701,15 @@ export function ReelsFeed(props: ReelsFeedProps) {
                 >
                   {`${baseRate}x`}
                 </button>
+                <span className="sr-only" aria-live="polite">
+                  {`Video speed ${baseRate}x`}
+                </span>
                 <button
                   type="button"
                   aria-label="Faster video"
                   title="Faster (])"
-                  disabled={baseRate >= VIDEO_SPEED_STEPS[VIDEO_SPEED_STEPS.length - 1]!}
-                  onClick={() => setBaseRate(stepVideoSpeed(baseRate, 1))}
+                  disabled={baseRate >= PLAYBACK_SPEED_STEPS[PLAYBACK_SPEED_STEPS.length - 1]!}
+                  onClick={() => setBaseRate(stepPlaybackSpeed(baseRate, 1))}
                   className="inline-flex size-8 items-center justify-center rounded-full text-sm font-bold hover:bg-white/10 disabled:opacity-35"
                 >
                   +
@@ -915,25 +916,26 @@ export function ReelsFeed(props: ReelsFeedProps) {
             </span>
           </div>
 
-          <div className="flex flex-col items-center gap-0.5">
-            <button
-              type="button"
-              aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-              aria-pressed={isFullscreen}
-              title="Toggle fullscreen (f)"
-              className={`${ACTION_CIRCLE_BASE} ${isFullscreen ? ACTION_CIRCLE_ACTIVE : ACTION_CIRCLE_IDLE}`}
-              onClick={toggleFullscreen}
-            >
-              {isFullscreen ? (
-                <Minimize2 aria-hidden="true" className="size-5" />
-              ) : (
-                <Maximize2 aria-hidden="true" className="size-5" />
-              )}
-            </button>
-            <span className="text-[11px] text-zinc-400 [@media(max-height:800px)]:hidden">
-              {isFullscreen ? 'Exit' : 'Full'}
-            </span>
-          </div>
+          {canFullscreen ? (
+            <div className="flex flex-col items-center gap-0.5">
+              <button
+                type="button"
+                aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                title="Toggle fullscreen (f)"
+                className={`${ACTION_CIRCLE_BASE} ${isFullscreen ? ACTION_CIRCLE_ACTIVE : ACTION_CIRCLE_IDLE}`}
+                onClick={toggleFullscreen}
+              >
+                {isFullscreen ? (
+                  <Minimize2 aria-hidden="true" className="size-5" />
+                ) : (
+                  <Maximize2 aria-hidden="true" className="size-5" />
+                )}
+              </button>
+              <span className="text-[11px] text-zinc-400 [@media(max-height:800px)]:hidden">
+                {isFullscreen ? 'Exit' : 'Full'}
+              </span>
+            </div>
+          ) : null}
         </div>
 
         {/* Far-right vertical Shorts scroll arrows (Previous ↑ / Next ↓) */}

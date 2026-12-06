@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { DEFAULT_FILLER_PRESETS, type FillerPanelSettings } from '@focusreels/core';
+import { normalizePlaybackSpeed, PLAYBACK_SPEED_STEPS, stepPlaybackSpeed } from './speed.js';
 
 export const FILLER_VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
-export const FILLER_SPEED_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const;
+export const FILLER_SPEED_STEPS = PLAYBACK_SPEED_STEPS;
 
 const FALLBACK_VIDEO_ID = DEFAULT_FILLER_PRESETS[0]?.videoId ?? '';
 
@@ -22,25 +23,6 @@ export function buildFillerEmbedUrl(videoId: string): string {
       ? `&origin=${encodeURIComponent(window.location.origin)}`
       : '';
   return `https://www.youtube.com/embed/${safeId}?autoplay=1&mute=1&loop=1&playlist=${safeId}&controls=0&modestbranding=1&enablejsapi=1${origin}`;
-}
-
-function normalizeFillerSpeed(value: number | undefined): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return 1;
-  return Math.min(2, Math.max(0.5, value));
-}
-
-function stepFillerSpeed(current: number, delta: -1 | 1): number {
-  let closestIdx = 0;
-  let bestDiff = Infinity;
-  for (let i = 0; i < FILLER_SPEED_STEPS.length; i += 1) {
-    const diff = Math.abs(FILLER_SPEED_STEPS[i]! - current);
-    if (diff < bestDiff) {
-      bestDiff = diff;
-      closestIdx = i;
-    }
-  }
-  const nextIdx = Math.min(FILLER_SPEED_STEPS.length - 1, Math.max(0, closestIdx + delta));
-  return FILLER_SPEED_STEPS[nextIdx]!;
 }
 
 function postFillerPlaybackRate(iframe: HTMLIFrameElement | null, rate: number): void {
@@ -79,7 +61,7 @@ export function FillerVideoPanel({ settings, onChange, compact = false }: Filler
   const videoId = resolveFillerVideoId(settings.videoId);
   const preset = DEFAULT_FILLER_PRESETS.find((item) => item.videoId === videoId) ?? DEFAULT_FILLER_PRESETS[0];
   const showFrame = settings.enabled && videoId !== '';
-  const speed = normalizeFillerSpeed(settings.playbackRate);
+  const speed = normalizePlaybackSpeed(settings.playbackRate);
 
   const applySpeedToFrame = useCallback(() => {
     postFillerPlaybackRate(iframeRef.current, speed);
@@ -88,21 +70,47 @@ export function FillerVideoPanel({ settings, onChange, compact = false }: Filler
   useEffect(() => {
     if (!showFrame) return;
     applySpeedToFrame();
-    const timer = setTimeout(applySpeedToFrame, 800);
-    return () => clearTimeout(timer);
-  }, [showFrame, videoId, applySpeedToFrame]);
+
+    const handleYouTubeMessage = (event: MessageEvent) => {
+      if (event.origin !== 'https://www.youtube.com' || event.source !== iframeRef.current?.contentWindow) {
+        return;
+      }
+      if (typeof event.data !== 'string') return;
+      try {
+        const parsed = JSON.parse(event.data) as {
+          event?: string;
+          info?: { playbackRate?: number };
+        };
+        if (parsed.event === 'onReady') {
+          applySpeedToFrame();
+        } else if (
+          parsed.event === 'infoDelivery' &&
+          typeof parsed.info?.playbackRate === 'number' &&
+          Math.abs(parsed.info.playbackRate - speed) > 0.01
+        ) {
+          applySpeedToFrame();
+        }
+      } catch {
+        // Ignore non-JSON messages.
+      }
+    };
+
+    window.addEventListener('message', handleYouTubeMessage);
+    return () => window.removeEventListener('message', handleYouTubeMessage);
+  }, [showFrame, videoId, speed, applySpeedToFrame]);
 
   const speedControl = (
     <div
       role="group"
-      aria-label="Filler speed"
+      aria-label="Filler overlay speed"
+      title="Overlay filler video playback speed"
       className="inline-flex items-center rounded-full border border-white/15 bg-zinc-950/85 p-0.5 text-xs text-zinc-100 backdrop-blur"
     >
       <button
         type="button"
         aria-label="Slower filler"
         disabled={speed <= FILLER_SPEED_STEPS[0]}
-        onClick={() => onChange({ playbackRate: stepFillerSpeed(speed, -1) })}
+        onClick={() => onChange({ playbackRate: stepPlaybackSpeed(speed, -1) })}
         className="inline-flex size-7 items-center justify-center rounded-full text-sm font-bold hover:bg-white/10 disabled:opacity-35"
       >
         −
@@ -110,7 +118,7 @@ export function FillerVideoPanel({ settings, onChange, compact = false }: Filler
       <button
         type="button"
         aria-label="Reset filler speed"
-        title="Click to reset filler speed to 1x"
+        title="Click to reset overlay filler video speed to 1x"
         onClick={() => onChange({ playbackRate: 1 })}
         className="min-w-10 px-1 text-center text-[11px] font-semibold tabular-nums hover:text-emerald-300"
       >
@@ -120,7 +128,7 @@ export function FillerVideoPanel({ settings, onChange, compact = false }: Filler
         type="button"
         aria-label="Faster filler"
         disabled={speed >= FILLER_SPEED_STEPS[FILLER_SPEED_STEPS.length - 1]!}
-        onClick={() => onChange({ playbackRate: stepFillerSpeed(speed, 1) })}
+        onClick={() => onChange({ playbackRate: stepPlaybackSpeed(speed, 1) })}
         className="inline-flex size-7 items-center justify-center rounded-full text-sm font-bold hover:bg-white/10 disabled:opacity-35"
       >
         +

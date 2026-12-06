@@ -724,11 +724,22 @@ describe('ReelsFeed filler integration', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reset video speed' }));
     expect(onChangePlaybackRate).toHaveBeenLastCalledWith(1);
 
-    const requestFullscreen = vi.fn().mockResolvedValue(undefined);
+    const requestFullscreen = vi.fn().mockRejectedValue(new Error('blocked'));
     const stage = screen.getByTestId('shorts-stage');
     Object.defineProperty(stage, 'requestFullscreen', { value: requestFullscreen, configurable: true });
     fireEvent.click(screen.getByRole('button', { name: 'Fullscreen' }));
     expect(requestFullscreen).toHaveBeenCalledTimes(1);
     expect(player.getSnapshot().playbackRate).toBe(1);
+  });
+
+  it('clamps speed steps cleanly at 0.5x and 2x and steps off-grid rates to the nearest neighbor', () => {
+    const onChangePlaybackRate = vi.fn();
+    renderFeed({ playbackRate: 1.1, onChangePlaybackRate });
+
+    fireEvent.keyDown(window, { key: '[' });
+    expect(onChangePlaybackRate).toHaveBeenLastCalledWith(1);
+
+    fireEvent.keyDown(window, { key: ']' });
+    expect(onChangePlaybackRate).toHaveBeenLastCalledWith(1.25);
   });
 });

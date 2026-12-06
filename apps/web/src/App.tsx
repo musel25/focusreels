@@ -161,9 +161,10 @@ export function App(props: AppProps = {}) {
   const [playback, setPlayback] = useState<PlaybackPoint | null>(null);
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
   const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
-  const [aiBusy, setAiBusy] = useState(false);
-  const [aiError, setAiError] = useState<string | null>(null);
-  const [aiNotice, setAiNotice] = useState<string | null>(null);
+  const [aiBusyVideoId, setAiBusyVideoId] = useState<string | null>(null);
+  const [aiErrorState, setAiErrorState] = useState<{ videoId: string; message: string } | null>(null);
+  const [aiNoticeState, setAiNoticeState] = useState<{ videoId: string; message: string } | null>(null);
+  const aiInFlightRef = useRef(false);
   const [importBusy, setImportBusy] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [pendingResplitFocus, setPendingResplitFocus] = useState(false);
@@ -412,12 +413,20 @@ export function App(props: AppProps = {}) {
   // Plan handlers
   // ---------------------------------------------------------------------------
 
+  const activeVideoId = tutorial?.metadata.videoId ?? null;
+  const aiBusy = activeVideoId !== null && aiBusyVideoId === activeVideoId;
+  const aiError =
+    activeVideoId !== null && aiErrorState?.videoId === activeVideoId ? aiErrorState.message : null;
+  const aiNotice =
+    activeVideoId !== null && aiNoticeState?.videoId === activeVideoId ? aiNoticeState.message : null;
+
   function replan(config: StudyPlanConfig): void {
     const current = stateRef.current;
     const active = tutorialOf(current);
     if (!active) {
       return;
     }
+    setAiNoticeState(null);
     commit(updateTutorialSettings(current, active.metadata.videoId, { planConfig: config }));
   }
 
@@ -485,6 +494,7 @@ export function App(props: AppProps = {}) {
     );
     commit(outcome.state);
     setPlayback(null);
+    setAiNoticeState(null);
     const updated = outcome.state.tutorials[videoId];
     setResplitNotice(
       updated
@@ -504,21 +514,25 @@ export function App(props: AppProps = {}) {
   }, []);
 
   async function runAiAnalysis(): Promise<void> {
+    if (aiInFlightRef.current) {
+      return;
+    }
     const current = stateRef.current;
     const active = tutorialOf(current);
     if (!active) {
       return;
     }
     const videoId = active.metadata.videoId;
-    setAiError(null);
-    setAiNotice(null);
+    setAiErrorState(null);
+    setAiNoticeState(null);
     if (current.settings.ai.provider === 'none') {
-      setAiError('Choose an AI provider in AI Settings first.');
+      setAiErrorState({ videoId, message: 'Choose an AI provider in AI Settings first.' });
       setAiSettingsOpen(true);
       return;
     }
 
-    setAiBusy(true);
+    aiInFlightRef.current = true;
+    setAiBusyVideoId(videoId);
     try {
       let transcript = cuesByVideo[videoId] ?? [];
       let refreshedMeta = active.metadata;
@@ -527,7 +541,7 @@ export function App(props: AppProps = {}) {
       if (transcript.length === 0) {
         try {
           const fetched = await fetchVideoFromApi(videoId, fetchImpl);
-          if (fetched.cues.length > 0) {
+          if (fetched.cues.length > 0 && Object.hasOwn(stateRef.current.tutorials, videoId)) {
             transcript = fetched.cues;
             setCuesByVideo((prev) => ({ ...prev, [videoId]: fetched.cues }));
             void saveTranscriptCache(storage, videoId, fetched.cues);
@@ -544,7 +558,10 @@ export function App(props: AppProps = {}) {
       }
 
       if (transcript.length === 0) {
-        setAiError('This video has no captions, so the AI filter cannot run. Import the video again.');
+        setAiErrorState({
+          videoId,
+          message: 'This video has no captions, so the AI filter cannot run. Import the video again.'
+        });
         return;
       }
 
@@ -560,7 +577,10 @@ export function App(props: AppProps = {}) {
         fetchImpl
       );
       if (result.reels.length === 0) {
-        setAiError('The AI did not return any reels. Try again or choose another provider.');
+        setAiErrorState({
+          videoId,
+          message: 'The AI did not return any reels. Try again or choose another provider.'
+        });
         return;
       }
       // Read the tutorial again. The user may have opened another one during the request.
@@ -577,13 +597,15 @@ export function App(props: AppProps = {}) {
       const coreCount = result.reels.filter((r) => r.relevance === 'core').length;
       const exampleCount = result.reels.filter((r) => r.relevance === 'example').length;
       const fillerCount = result.reels.filter((r) => r.relevance === 'filler').length;
-      setAiNotice(
-        `AI split complete: ${result.reels.length} topics (${coreCount} core, ${exampleCount} example, ${fillerCount} filler).`
-      );
+      setAiNoticeState({
+        videoId,
+        message: `AI split complete: ${result.reels.length} topics (${coreCount} core, ${exampleCount} example, ${fillerCount} filler).`
+      });
     } catch (error) {
-      setAiError(messageOf(error, 'AI analysis failed.'));
+      setAiErrorState({ videoId, message: messageOf(error, 'AI analysis failed.') });
     } finally {
-      setAiBusy(false);
+      aiInFlightRef.current = false;
+      setAiBusyVideoId((prev) => (prev === videoId ? null : prev));
     }
   }
 
@@ -600,8 +622,8 @@ export function App(props: AppProps = {}) {
     if (nextCues.length > 0) {
       void saveTranscriptCache(storage, next.metadata.videoId, nextCues);
     }
-    setAiError(null);
-    setAiNotice(null);
+    setAiErrorState(null);
+    setAiNoticeState(null);
     setResplitNotice(null);
     setPlayback(null);
     setView('watch');
@@ -635,8 +657,8 @@ export function App(props: AppProps = {}) {
   function openTutorial(videoId: string): void {
     commit(setActiveVideo(stateRef.current, videoId));
     setPlayback(null);
-    setAiNotice(null);
-    setAiError(null);
+    setAiNoticeState(null);
+    setAiErrorState(null);
     setResplitNotice(null);
     setView('watch');
     if (!cuesByVideo[videoId]) {
