@@ -485,7 +485,8 @@ function normalizeSettings(raw: unknown): AppSettings {
   const defaults = createDefaultSettings();
   const source: Json = isRecord(raw) ? raw : {};
   const rawRate = num(source.fillerPlaybackRate, defaults.fillerPlaybackRate);
-  return {
+  const rawBaseRate = optionalNum(source.playbackRate);
+  const normalized: AppSettings = {
     defaultSegmentSec: Math.max(5, Math.floor(num(source.defaultSegmentSec, defaults.defaultSegmentSec))),
     overlapSec: Math.max(0, num(source.overlapSec, defaults.overlapSec)),
     defaultReelsPerSet: Math.max(1, Math.floor(num(source.defaultReelsPerSet, defaults.defaultReelsPerSet))),
@@ -494,16 +495,25 @@ function normalizeSettings(raw: unknown): AppSettings {
     fillerPanel: normalizeFillerPanel(source.fillerPanel, defaults.fillerPanel),
     ai: normalizeAiConfig(source.ai)
   };
+  if (rawBaseRate !== undefined) {
+    normalized.playbackRate = Math.min(2, Math.max(0.5, rawBaseRate));
+  }
+  return normalized;
 }
 
 function normalizeFillerPanel(raw: unknown, fallback: FillerPanelSettings): FillerPanelSettings {
   const source: Json = isRecord(raw) ? raw : {};
-  return {
+  const rawRate = optionalNum(source.playbackRate);
+  const panel: FillerPanelSettings = {
     enabled: bool(source.enabled, fallback.enabled),
     videoId: str(source.videoId, fallback.videoId),
     presetName: str(source.presetName, fallback.presetName),
     position: oneOf<FillerPanelSettings['position']>(source.position, FILLER_POSITIONS, fallback.position)
   };
+  if (rawRate !== undefined) {
+    panel.playbackRate = Math.min(2, Math.max(0.5, rawRate));
+  }
+  return panel;
 }
 
 function normalizeAiConfig(raw: unknown): AIProviderConfig {

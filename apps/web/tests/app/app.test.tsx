@@ -333,4 +333,130 @@ describe('FocusReels app integration', () => {
 
     expect(await screen.findByRole('heading', { name: 'No tutorials yet' })).toBeInTheDocument();
   });
+
+  it('auto-fetches missing captions when clicking AI Split on Watch and shows completion notice', async () => {
+    const user = userEvent.setup();
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.startsWith('/api/video')) {
+        return new Response(
+          JSON.stringify({
+            metadata: {
+              videoId: 'ACkcdDieQMQ',
+              url: 'https://www.youtube.com/watch?v=ACkcdDieQMQ',
+              title: '17 Camel Puzzle',
+              durationSec: 240,
+              thumbnailUrl: 'https://i.ytimg.com/vi/ACkcdDieQMQ/hqdefault.jpg'
+            },
+            cues: [
+              { startSec: 0, durationSec: 60, text: 'Welcome everyone to this puzzle.' },
+              { startSec: 60, durationSec: 180, text: 'Borrow an eighteenth camel to divide evenly.' }
+            ],
+            captionsAvailable: true,
+            cached: false
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url === '/api/analyze') {
+        return new Response(
+          JSON.stringify({
+            reels: [
+              {
+                id: 'ACkcdDieQMQ-0',
+                videoId: 'ACkcdDieQMQ',
+                index: 0,
+                startSec: 0,
+                endSec: 60,
+                title: 'Intro',
+                summary: 'Quick intro.',
+                relevance: 'filler',
+                source: 'ai'
+              },
+              {
+                id: 'ACkcdDieQMQ-1',
+                videoId: 'ACkcdDieQMQ',
+                index: 1,
+                startSec: 60,
+                endSec: 240,
+                title: 'Borrowing the 18th camel',
+                summary: 'Adding one camel makes the fractions divide evenly.',
+                relevance: 'core',
+                source: 'ai'
+              }
+            ],
+            cached: false
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return new Response('not found', { status: 404 });
+    });
+
+    const storage = createMemoryStorageAdapter();
+    await storage.setItem(
+      STATE_STORAGE_KEY,
+      JSON.stringify({
+        tutorials: {
+          ACkcdDieQMQ: {
+            metadata: {
+              videoId: 'ACkcdDieQMQ',
+              url: 'https://www.youtube.com/watch?v=ACkcdDieQMQ',
+              title: 'YouTube video ACkcdDieQMQ',
+              durationSec: 3600,
+              thumbnailUrl: 'https://i.ytimg.com/vi/ACkcdDieQMQ/hqdefault.jpg'
+            },
+            reels: [
+              {
+                id: 'old-0',
+                videoId: 'ACkcdDieQMQ',
+                index: 0,
+                startSec: 0,
+                endSec: 60,
+                title: 'Part 1',
+                relevance: 'core',
+                source: 'fixed'
+              }
+            ],
+            planConfig: { mode: 'days', targetDays: 3, reelsPerSet: 5, startDateIso: '2026-01-01' },
+            completedReelIds: [],
+            currentReelIndex: 0,
+            currentTimeSec: 0,
+            watchMode: 'full',
+            reelEndBehavior: 'auto-advance',
+            bookmarks: [],
+            createdAtIso: '2026-01-01T00:00:00.000Z',
+            updatedAtIso: '2026-01-01T00:00:00.000Z'
+          }
+        },
+        activeVideoId: 'ACkcdDieQMQ',
+        activityLog: {},
+        xp: 0,
+        settings: {
+          defaultSegmentSec: 60,
+          overlapSec: 0,
+          defaultReelsPerSet: 5,
+          soundEnabled: true,
+          fillerPlaybackRate: 2,
+          fillerPanel: {
+            enabled: false,
+            videoId: 'n_Dv4JMiwK8',
+            presetName: 'Subway Surfers Gameplay',
+            position: 'top'
+          },
+          ai: { provider: 'ollama', baseUrl: 'http://127.0.0.1:11434', model: 'gemma3:1b' }
+        }
+      })
+    );
+
+    renderApp({ storage, fetchImpl });
+
+    const aiSplitButton = await screen.findByRole('button', { name: 'AI Split' });
+    await user.click(aiSplitButton);
+
+    expect(
+      await screen.findByText(/AI split complete: 2 topics \(1 core, 0 example, 1 filler\)/)
+    ).toBeInTheDocument();
+    expect(screen.getByText('17 Camel Puzzle')).toBeInTheDocument();
+  });
 });

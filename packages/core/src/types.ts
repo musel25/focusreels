@@ -128,6 +128,7 @@ export interface FillerPanelSettings {
   videoId: string;
   presetName: string;
   position: 'top' | 'bottom' | 'side';
+  playbackRate?: number;
 }
 
 export interface AIProviderConfig {
@@ -142,6 +143,7 @@ export interface AppSettings {
   overlapSec: number;
   defaultReelsPerSet: number;
   soundEnabled: boolean;
+  playbackRate?: number;
   fillerPlaybackRate: number;
   fillerPanel: FillerPanelSettings;
   ai: AIProviderConfig;
