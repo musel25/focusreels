@@ -18,22 +18,102 @@ export function buildFillerEmbedUrl(videoId: string): string {
 export interface FillerVideoPanelProps {
   settings: FillerPanelSettings;
   onChange: (patch: Partial<FillerPanelSettings>) => void;
+  /** Compact mode embeds the filler flush inside the Shorts split-screen stage. */
+  compact?: boolean;
 }
 
 const BUTTON_BASE =
-  'inline-flex min-h-9 items-center justify-center rounded-full px-3 text-xs font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400';
-const BUTTON_IDLE = 'bg-white/5 text-slate-300 hover:bg-white/10';
-const BUTTON_ACTIVE = 'bg-emerald-500/20 text-emerald-200 ring-1 ring-inset ring-emerald-400/50';
+  'inline-flex min-h-8 items-center justify-center rounded-full px-2.5 text-xs font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400';
+const BUTTON_IDLE = 'bg-zinc-900/80 text-zinc-200 hover:bg-zinc-800';
+const BUTTON_ACTIVE = 'bg-emerald-500/25 text-emerald-200 ring-1 ring-inset ring-emerald-400/50';
 
 /**
  * Muted, looping filler video with preset, position and visibility controls.
  * The iframe renders only when `settings.enabled` is true and the video ID is valid.
  */
-export function FillerVideoPanel({ settings, onChange }: FillerVideoPanelProps) {
+export function FillerVideoPanel({ settings, onChange, compact = false }: FillerVideoPanelProps) {
   const isValidId = FILLER_VIDEO_ID_PATTERN.test(settings.videoId);
   const videoId = resolveFillerVideoId(settings.videoId);
   const preset = DEFAULT_FILLER_PRESETS.find((item) => item.videoId === videoId) ?? DEFAULT_FILLER_PRESETS[0];
   const showFrame = settings.enabled && videoId !== '';
+
+  if (compact) {
+    if (!showFrame) {
+      return null;
+    }
+    return (
+      <section
+        aria-label="Filler video"
+        data-position={settings.position}
+        className="relative h-full w-full overflow-hidden bg-black"
+      >
+        <iframe
+          src={buildFillerEmbedUrl(videoId)}
+          title={`Filler video: ${preset?.name ?? 'custom'}`}
+          allow="autoplay; encrypted-media"
+          referrerPolicy="strict-origin-when-cross-origin"
+          className="absolute inset-0 h-full w-full border-0"
+        />
+
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 bg-gradient-to-b from-black/80 via-black/40 to-transparent p-2.5">
+          <div className="pointer-events-auto flex items-center gap-1.5">
+            <select
+              aria-label="Filler preset"
+              value={preset?.videoId ?? ''}
+              onChange={(event) => {
+                const next = DEFAULT_FILLER_PRESETS.find((item) => item.videoId === event.target.value);
+                if (next) {
+                  onChange({ presetName: next.name, videoId: next.videoId });
+                }
+              }}
+              className="min-h-8 rounded-full border border-white/15 bg-zinc-950/85 px-2.5 text-xs text-zinc-100 backdrop-blur"
+            >
+              {DEFAULT_FILLER_PRESETS.map((item) => (
+                <option key={item.videoId} value={item.videoId}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+            <div role="group" aria-label="Filler position" className="inline-flex gap-1">
+              <button
+                type="button"
+                aria-pressed={settings.position === 'bottom'}
+                onClick={() => onChange({ position: 'bottom' })}
+                className={`${BUTTON_BASE} ${settings.position === 'bottom' ? BUTTON_ACTIVE : BUTTON_IDLE}`}
+              >
+                Bottom
+              </button>
+              <button
+                type="button"
+                aria-pressed={settings.position === 'side'}
+                onClick={() => onChange({ position: 'side' })}
+                className={`${BUTTON_BASE} ${settings.position === 'side' ? BUTTON_ACTIVE : BUTTON_IDLE}`}
+              >
+                Side
+              </button>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onChange({ enabled: false })}
+            className={`pointer-events-auto ${BUTTON_BASE} ${BUTTON_IDLE}`}
+          >
+            Hide filler
+          </button>
+        </div>
+
+        {isValidId ? null : (
+          <p
+            role="alert"
+            className="absolute bottom-2 left-2 z-10 rounded-full bg-black/80 px-2.5 py-1 text-xs text-amber-300"
+          >
+            Invalid video ID. Showing the default preset.
+          </p>
+        )}
+      </section>
+    );
+  }
 
   return (
     <section
@@ -99,7 +179,7 @@ export function FillerVideoPanel({ settings, onChange }: FillerVideoPanelProps) 
           Invalid video ID. Showing the default preset.
         </p>
       )}
-      {preset ? <p className="text-xs text-slate-500">{preset.description}</p> : null}
+      {preset ? <p className="text-xs text-slate-400">{preset.description}</p> : null}
 
       {showFrame ? (
         <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black">

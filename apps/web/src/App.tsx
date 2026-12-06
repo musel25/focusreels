@@ -517,62 +517,89 @@ export function App(props: AppProps = {}) {
 
     const stats = getTutorialProgressStats(tutorial);
     return (
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
-        <div className="min-w-0 space-y-4">
-          <ProgressHud
-            reelIndex={visibleIndex}
-            totalReels={visibleReels.length}
-            reelElapsedSec={reelElapsedSec}
-            reelDurationSec={reelDurationSec}
-            todayCompletedCount={todayCount}
-            todayTargetCount={dailyTarget}
-            reelsPerSet={tutorial.planConfig.reelsPerSet}
-            totalCompletedCount={stats.completedCount}
-            remainingSec={stats.remainingSec}
-            streakDays={streak.currentStreak}
-            xp={state.xp}
-          />
-          <ReelsFeed
-            videoId={tutorial.metadata.videoId}
-            reels={visibleReels}
-            currentReelIndex={visibleIndex}
-            completedReelIds={tutorial.completedReelIds}
-            watchMode={tutorial.watchMode}
-            reelEndBehavior={tutorial.reelEndBehavior}
-            fillerPlaybackRate={state.settings.fillerPlaybackRate}
-            fillerPanel={state.settings.fillerPanel}
-            createPlayer={createPlayer}
-            onSelectReel={selectVisibleReel}
-            onCompleteReel={completeReel}
-            onToggleComplete={toggleReelDone}
-            onBookmarkReel={addBookmarkFromFeed}
-            onTimeUpdate={handleTimeUpdate}
-            onUpdateFillerPanel={updateFiller}
-            onChangeWatchMode={changeWatchMode}
-            onChangeEndBehavior={changeEndBehavior}
-          />
-        </div>
-
-        <aside className="min-w-0 space-y-3">
+      <div className="mx-auto flex w-full max-w-[1400px] min-w-0 flex-col gap-3">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="min-w-0 flex-1">
+            <ProgressHud
+              reelIndex={visibleIndex}
+              totalReels={visibleReels.length}
+              reelElapsedSec={reelElapsedSec}
+              reelDurationSec={reelDurationSec}
+              todayCompletedCount={todayCount}
+              todayTargetCount={dailyTarget}
+              reelsPerSet={tutorial.planConfig.reelsPerSet}
+              totalCompletedCount={stats.completedCount}
+              remainingSec={stats.remainingSec}
+              streakDays={streak.currentStreak}
+              xp={state.xp}
+            />
+          </div>
           <button
             type="button"
             aria-expanded={bookmarksOpen}
             onClick={() => setBookmarksOpen((open) => !open)}
-            className={`${BUTTON_SECONDARY} w-full justify-between`}
+            className={`${BUTTON_SECONDARY} shrink-0 self-start sm:self-center`}
           >
             {`Bookmarks (${tutorial.bookmarks.length})`}
           </button>
-          {bookmarksOpen ? (
-            <BookmarksDrawer
-              bookmarks={tutorial.bookmarks}
-              activeReel={activeReel}
-              currentTimeSec={currentTimeSec}
-              onAddBookmark={addBookmarkFromDrawer}
-              onJumpToBookmark={jumpToBookmark}
-              onDeleteBookmark={deleteBookmark}
-            />
-          ) : null}
-        </aside>
+        </div>
+
+        <ReelsFeed
+          videoId={tutorial.metadata.videoId}
+          reels={visibleReels}
+          currentReelIndex={visibleIndex}
+          completedReelIds={tutorial.completedReelIds}
+          watchMode={tutorial.watchMode}
+          reelEndBehavior={tutorial.reelEndBehavior}
+          fillerPlaybackRate={state.settings.fillerPlaybackRate}
+          fillerPanel={state.settings.fillerPanel}
+          createPlayer={createPlayer}
+          onSelectReel={selectVisibleReel}
+          onCompleteReel={completeReel}
+          onToggleComplete={toggleReelDone}
+          onBookmarkReel={addBookmarkFromFeed}
+          onTimeUpdate={handleTimeUpdate}
+          onUpdateFillerPanel={updateFiller}
+          onChangeWatchMode={changeWatchMode}
+          onChangeEndBehavior={changeEndBehavior}
+        />
+
+        {bookmarksOpen ? (
+          <div
+            className="fixed inset-0 z-40 flex justify-end bg-black/60 backdrop-blur-xs"
+            onClick={(event) => {
+              if (event.target === event.currentTarget) {
+                setBookmarksOpen(false);
+              }
+            }}
+          >
+            <aside
+              aria-label="Saved bookmarks"
+              className="flex h-full w-full max-w-md flex-col gap-3 overflow-y-auto border-l border-zinc-800 bg-zinc-950 p-4 shadow-2xl"
+            >
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setBookmarksOpen(false)}
+                  className={BUTTON_SECONDARY}
+                >
+                  Close
+                </button>
+              </div>
+              <BookmarksDrawer
+                bookmarks={tutorial.bookmarks}
+                activeReel={activeReel}
+                currentTimeSec={currentTimeSec}
+                onAddBookmark={addBookmarkFromDrawer}
+                onJumpToBookmark={(bookmark) => {
+                  jumpToBookmark(bookmark);
+                  setBookmarksOpen(false);
+                }}
+                onDeleteBookmark={deleteBookmark}
+              />
+            </aside>
+          </div>
+        ) : null}
       </div>
     );
   }
@@ -627,15 +654,42 @@ export function App(props: AppProps = {}) {
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-50">
-      <header className="sticky top-0 z-30 border-b border-zinc-800 bg-zinc-950/95 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-4 gap-y-3 px-4 pt-3">
-          <div className="min-w-0 flex-1">
-            <h1 className="text-xl font-bold tracking-tight text-emerald-300">FocusReels</h1>
-            <p className="truncate text-xs text-zinc-400" aria-live="polite">
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-zinc-950/90 backdrop-blur">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 py-2 sm:px-5">
+          <div className="flex min-w-0 items-center gap-3">
+            <h1 className="shrink-0 text-lg font-bold tracking-tight text-emerald-300">FocusReels</h1>
+            <p className="max-w-[12rem] truncate text-xs text-zinc-400 sm:max-w-xs" aria-live="polite">
               {tutorial ? tutorial.metadata.title : 'No tutorial selected'}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+
+          <nav aria-label="Sections" className="order-3 w-full sm:order-2 sm:w-auto">
+            <div
+              role="tablist"
+              className="flex w-full items-center gap-1 rounded-full border border-white/10 bg-zinc-900/90 p-1 sm:w-auto"
+            >
+              {VIEW_TABS.map((item) => (
+                <button
+                  key={item.value}
+                  id={`tab-${item.value}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={view === item.value}
+                  aria-controls="panel-main"
+                  onClick={() => setView(item.value)}
+                  className={`min-h-8 flex-1 rounded-full px-3.5 text-xs font-semibold transition-colors sm:flex-none ${
+                    view === item.value
+                      ? 'bg-emerald-500 text-zinc-950 shadow-sm'
+                      : 'text-zinc-300 hover:bg-white/5 hover:text-white'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </nav>
+
+          <div className="order-2 flex shrink-0 items-center gap-1.5 sm:order-3">
             <button type="button" className={BUTTON_SECONDARY} onClick={loadDemo}>
               Load Demo
             </button>
@@ -644,31 +698,9 @@ export function App(props: AppProps = {}) {
             </button>
           </div>
         </div>
-        <nav aria-label="Sections" className="mx-auto max-w-6xl px-4">
-          <div role="tablist" className="mt-2 flex gap-1">
-            {VIEW_TABS.map((item) => (
-              <button
-                key={item.value}
-                id={`tab-${item.value}`}
-                type="button"
-                role="tab"
-                aria-selected={view === item.value}
-                aria-controls="panel-main"
-                onClick={() => setView(item.value)}
-                className={`min-h-11 flex-1 border-b-2 px-4 text-sm font-medium sm:flex-none ${
-                  view === item.value
-                    ? 'border-emerald-400 text-emerald-200'
-                    : 'border-transparent text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-        </nav>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 py-6">
+      <main className={view === 'watch' ? 'mx-auto max-w-[1440px] px-3 py-3 sm:px-5' : 'mx-auto max-w-6xl px-4 py-6'}>
         <div role="tabpanel" id="panel-main" aria-labelledby={`tab-${view}`}>
           {view === 'watch' ? renderWatch() : null}
           {view === 'plan' ? (
