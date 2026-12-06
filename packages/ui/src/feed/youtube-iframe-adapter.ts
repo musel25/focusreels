@@ -167,7 +167,6 @@ export class YouTubeIFramePlayerAdapter implements PlayerAdapter {
     } else {
       this.pendingSeekSec = target;
     }
-    this.emit(target);
   }
 
   play(): void {

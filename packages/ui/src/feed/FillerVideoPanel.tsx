@@ -9,9 +9,10 @@ export function resolveFillerVideoId(videoId: string): string {
   return FILLER_VIDEO_ID_PATTERN.test(videoId) ? videoId : FALLBACK_VIDEO_ID;
 }
 
-/** Builds the muted, looping embed URL for a filler video. */
+/** Builds the muted, looping embed URL for a validated filler video ID. */
 export function buildFillerEmbedUrl(videoId: string): string {
-  return `https://www.youtube.com/embed/${videoId}?autoplay=1&mute=1&loop=1&playlist=${videoId}&controls=0&modestbranding=1`;
+  const safeId = resolveFillerVideoId(videoId);
+  return `https://www.youtube.com/embed/${safeId}?autoplay=1&mute=1&loop=1&playlist=${safeId}&controls=0&modestbranding=1`;
 }
 
 export interface FillerVideoPanelProps {

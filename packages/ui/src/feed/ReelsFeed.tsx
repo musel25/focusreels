@@ -190,7 +190,7 @@ export function ReelsFeed(props: ReelsFeedProps) {
   const togglePlay = useCallback(() => {
     const current = liveRef.current;
     const player = playerRef.current;
-    if (!player) {
+    if (!player || !current.activeReel) {
       return;
     }
     if (current.snapshot.isPlaying) {
@@ -256,7 +256,6 @@ export function ReelsFeed(props: ReelsFeedProps) {
       if (!reel) {
         return;
       }
-      current.onTimeUpdate?.(current.activeIndex, next.currentTimeSec);
 
       // Ignore stale snapshots until the seek to the reel start has taken effect.
       if (settlingReelIdRef.current === reel.id) {
@@ -265,6 +264,8 @@ export function ReelsFeed(props: ReelsFeedProps) {
         }
         settlingReelIdRef.current = null;
       }
+
+      current.onTimeUpdate?.(current.activeIndex, next.currentTimeSec);
 
       if (next.currentTimeSec < reel.endSec - END_TOLERANCE_SEC) {
         if (passCompletedReelIdRef.current === reel.id && next.currentTimeSec < reel.endSec - REWIND_RESET_SEC) {
@@ -280,6 +281,7 @@ export function ReelsFeed(props: ReelsFeedProps) {
       current.onCompleteReel(reel);
       if (current.reelEndBehavior === 'loop') {
         seekToReelStart(reel);
+        player.play();
       } else if (current.reelEndBehavior === 'pause') {
         player.pause();
       } else if (current.activeIndex + 1 < current.reels.length) {
@@ -328,7 +330,7 @@ export function ReelsFeed(props: ReelsFeedProps) {
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) {
         return;
       }
-      if (isTextEntryTarget(event.target)) {
+      if (isTextEntryTarget(event.target) || document.querySelector('[role="dialog"]')) {
         return;
       }
       switch (event.key) {
@@ -343,7 +345,7 @@ export function ReelsFeed(props: ReelsFeedProps) {
           navigateBy(-1);
           break;
         case ' ':
-          if (isControlTarget(event.target)) {
+          if (event.repeat || isControlTarget(event.target)) {
             return;
           }
           event.preventDefault();
@@ -351,10 +353,16 @@ export function ReelsFeed(props: ReelsFeedProps) {
           break;
         case 'b':
         case 'B':
+          if (event.repeat) {
+            return;
+          }
           bookmark();
           break;
         case 'c':
         case 'C':
+          if (event.repeat) {
+            return;
+          }
           completeAndNext();
           break;
         default:
