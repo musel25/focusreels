@@ -472,13 +472,13 @@ export function ReelsFeed(props: ReelsFeedProps) {
   const fillerNode = <FillerVideoPanel settings={fillerPanel} onChange={onUpdateFillerPanel} compact />;
 
   const stageWrapperClass = isBottomFiller
-    ? 'mx-auto flex h-[72dvh] min-h-[460px] w-full max-w-[660px] flex-col overflow-hidden rounded-3xl bg-black shadow-2xl ring-1 ring-white/15'
+    ? 'mx-auto flex h-[76dvh] min-h-[480px] w-full max-w-[680px] flex-col overflow-hidden rounded-3xl bg-black shadow-2xl ring-1 ring-white/15'
     : isSideFiller
-      ? 'grid w-full max-w-[1160px] grid-cols-1 overflow-hidden rounded-3xl bg-black shadow-2xl ring-1 ring-white/15 lg:h-[68dvh] lg:min-h-[460px] lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]'
+      ? 'grid w-full max-w-[1160px] grid-cols-1 overflow-hidden rounded-3xl bg-black shadow-2xl ring-1 ring-white/15 lg:h-[70dvh] lg:min-h-[480px] lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]'
       : 'relative w-full max-w-[980px] overflow-hidden rounded-3xl bg-black shadow-2xl ring-1 ring-white/15';
 
   const videoBoxClass = isBottomFiller
-    ? 'relative min-h-0 flex-[58] w-full overflow-hidden bg-black'
+    ? 'relative min-h-0 flex-[60] w-full overflow-hidden bg-black'
     : isSideFiller
       ? 'relative aspect-video w-full overflow-hidden bg-black lg:aspect-auto lg:h-full'
       : 'relative aspect-video w-full max-h-[72dvh] overflow-hidden bg-black';
@@ -576,7 +576,7 @@ export function ReelsFeed(props: ReelsFeedProps) {
 
             {/* Embedded seamless split-screen filler video when enabled */}
             {isBottomFiller ? (
-              <div className="min-h-0 flex-[42] w-full border-t border-white/15">{fillerNode}</div>
+              <div className="min-h-0 flex-[40] w-full border-t border-white/15">{fillerNode}</div>
             ) : null}
             {isSideFiller ? (
               <div className="aspect-video w-full border-t border-white/15 lg:aspect-auto lg:h-full lg:border-l lg:border-t-0">
@@ -627,6 +627,7 @@ export function ReelsFeed(props: ReelsFeedProps) {
 
         {/* Right-side YouTube Shorts floating circular action rail */}
         <div
+          role="group"
           aria-label="Reel actions"
           className="flex shrink-0 flex-wrap items-center justify-center gap-2.5 sm:flex-col sm:gap-3"
         >
@@ -717,7 +718,7 @@ export function ReelsFeed(props: ReelsFeedProps) {
             >
               <Sparkles aria-hidden="true" className="size-5" />
             </button>
-            <span aria-hidden="true" className="text-[11px] text-zinc-400">Split</span>
+            <p aria-hidden="true" className="text-[11px] text-zinc-400">Filler</p>
           </div>
 
           {onToggleComplete && activeReel ? (
@@ -751,6 +752,7 @@ export function ReelsFeed(props: ReelsFeedProps) {
 
         {/* Far-right vertical Shorts scroll arrows (Previous ↑ / Next ↓) */}
         <div
+          role="group"
           aria-label="Scroll reels"
           className="flex shrink-0 flex-row items-center gap-2 sm:flex-col sm:gap-3"
         >

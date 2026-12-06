@@ -185,6 +185,26 @@ export function App(props: AppProps = {}) {
     saveAppState(storage, state).catch(() => undefined);
   }, [hydrated, state, storage]);
 
+  useEffect(() => {
+    if (!bookmarksOpen) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setBookmarksOpen(false);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [bookmarksOpen]);
+
+  function selectView(nextView: ViewTab): void {
+    setView(nextView);
+    if (nextView !== 'watch') {
+      setBookmarksOpen(false);
+    }
+  }
+
   function commit(next: AppState): void {
     stateRef.current = next;
     setState(next);
@@ -573,7 +593,9 @@ export function App(props: AppProps = {}) {
               }
             }}
           >
-            <aside
+            <div
+              role="dialog"
+              aria-modal="true"
               aria-label="Saved bookmarks"
               className="flex h-full w-full max-w-md flex-col gap-3 overflow-y-auto border-l border-zinc-800 bg-zinc-950 p-4 shadow-2xl"
             >
@@ -597,7 +619,7 @@ export function App(props: AppProps = {}) {
                 }}
                 onDeleteBookmark={deleteBookmark}
               />
-            </aside>
+            </div>
           </div>
         ) : null}
       </div>
@@ -676,7 +698,7 @@ export function App(props: AppProps = {}) {
                   role="tab"
                   aria-selected={view === item.value}
                   aria-controls="panel-main"
-                  onClick={() => setView(item.value)}
+                  onClick={() => selectView(item.value)}
                   className={`min-h-8 flex-1 rounded-full px-3.5 text-xs font-semibold transition-colors sm:flex-none ${
                     view === item.value
                       ? 'bg-emerald-500 text-zinc-950 shadow-sm'
