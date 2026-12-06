@@ -52,7 +52,7 @@ interface AnalyzeRequestBody {
   videoId: string;
   cues: unknown[];
   targetSegmentSec: number;
-  aiConfig: { provider: string; model?: string };
+  aiConfig: { provider: string; model?: string; apiKey?: string };
 }
 
 interface ApiCalls {
@@ -226,11 +226,17 @@ async function configureAiProvider(
 }
 
 async function expectNoHorizontalOverflow(page: Page): Promise<void> {
-  const metrics = await page.evaluate(() => ({
-    scrollWidth: document.documentElement.scrollWidth,
-    innerWidth: window.innerWidth
-  }));
+  const metrics = await page.evaluate(() => {
+    const tablist = document.querySelector<HTMLElement>('[role="tablist"]');
+    return {
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+      tabScrollWidth: tablist?.scrollWidth ?? 0,
+      tabClientWidth: tablist?.clientWidth ?? 0
+    };
+  });
   expect(metrics.scrollWidth, 'page must not scroll sideways').toBeLessThanOrEqual(metrics.innerWidth + 1);
+  expect(metrics.tabScrollWidth, 'tab bar must not overflow').toBeLessThanOrEqual(metrics.tabClientWidth + 1);
 }
 
 async function expectInsideViewport(page: Page, locator: Locator): Promise<void> {
@@ -306,8 +312,9 @@ test.describe('Journey 1: demo tutorial and reels flow', () => {
     await expect(plan.getByText(/^Today: 15 reels/)).toBeVisible();
 
     await selectTab(page, 'Watch');
-    for (let completed = 0; completed < 5; completed += 1) {
+    for (let nextReel = 2; nextReel <= 6; nextReel += 1) {
       await completeWithKey(page);
+      await expect(progressPanel(page).getByText(`Reel ${nextReel} / 15`, { exact: true })).toBeVisible();
     }
 
     const dialog = page.getByRole('dialog');
@@ -512,6 +519,8 @@ test.describe('Journey 4: import and AI relevance filter', () => {
     expect(body?.cues).toHaveLength(5);
     expect(body?.targetSegmentSec).toBe(60);
     expect(body?.aiConfig.provider).toBe('gemini');
+    expect(body?.aiConfig.model).toBe('gemini-test-model');
+    expect(body?.aiConfig.apiKey).toBe(API_KEY_VALUE);
 
     // The API key stays out of persisted storage.
     await expect.poll(async () => (await readStoredState(page))?.settings.ai.provider).toBe('gemini');
