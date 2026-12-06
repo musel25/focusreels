@@ -161,8 +161,10 @@ export function App(props: AppProps = {}) {
   const [playback, setPlayback] = useState<PlaybackPoint | null>(null);
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
   const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
-  const [aiBusy, setAiBusy] = useState(false);
-  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiBusyVideoId, setAiBusyVideoId] = useState<string | null>(null);
+  const [aiErrorState, setAiErrorState] = useState<{ videoId: string; message: string } | null>(null);
+  const [aiNoticeState, setAiNoticeState] = useState<{ videoId: string; message: string } | null>(null);
+  const aiInFlightRef = useRef(false);
   const [importBusy, setImportBusy] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [pendingResplitFocus, setPendingResplitFocus] = useState(false);
@@ -402,9 +404,21 @@ export function App(props: AppProps = {}) {
     commit(updateAppSettings(current, { fillerPanel: { ...current.settings.fillerPanel, ...patch } }));
   }
 
+  function changePlaybackRate(rate: number): void {
+    const current = stateRef.current;
+    commit(updateAppSettings(current, { playbackRate: rate }));
+  }
+
   // ---------------------------------------------------------------------------
   // Plan handlers
   // ---------------------------------------------------------------------------
+
+  const activeVideoId = tutorial?.metadata.videoId ?? null;
+  const aiBusy = activeVideoId !== null && aiBusyVideoId === activeVideoId;
+  const aiError =
+    activeVideoId !== null && aiErrorState?.videoId === activeVideoId ? aiErrorState.message : null;
+  const aiNotice =
+    activeVideoId !== null && aiNoticeState?.videoId === activeVideoId ? aiNoticeState.message : null;
 
   function replan(config: StudyPlanConfig): void {
     const current = stateRef.current;
@@ -412,6 +426,7 @@ export function App(props: AppProps = {}) {
     if (!active) {
       return;
     }
+    setAiNoticeState(null);
     commit(updateTutorialSettings(current, active.metadata.videoId, { planConfig: config }));
   }
 
@@ -479,6 +494,7 @@ export function App(props: AppProps = {}) {
     );
     commit(outcome.state);
     setPlayback(null);
+    setAiNoticeState(null);
     const updated = outcome.state.tutorials[videoId];
     setResplitNotice(
       updated
@@ -498,38 +514,73 @@ export function App(props: AppProps = {}) {
   }, []);
 
   async function runAiAnalysis(): Promise<void> {
+    if (aiInFlightRef.current) {
+      return;
+    }
     const current = stateRef.current;
     const active = tutorialOf(current);
     if (!active) {
       return;
     }
     const videoId = active.metadata.videoId;
-    setAiError(null);
+    setAiErrorState(null);
+    setAiNoticeState(null);
     if (current.settings.ai.provider === 'none') {
-      setAiError('Choose an AI provider in AI Settings first.');
-      return;
-    }
-    const transcript = cuesByVideo[videoId] ?? [];
-    if (transcript.length === 0) {
-      setAiError('This video has no captions, so the AI filter cannot run. Import the video again.');
+      setAiErrorState({ videoId, message: 'Choose an AI provider in AI Settings first.' });
+      setAiSettingsOpen(true);
       return;
     }
 
-    setAiBusy(true);
+    aiInFlightRef.current = true;
+    setAiBusyVideoId(videoId);
     try {
+      let transcript = cuesByVideo[videoId] ?? [];
+      let refreshedMeta = active.metadata;
+
+      // Auto-fetch captions on demand when a tutorial was imported earlier without captions cached.
+      if (transcript.length === 0) {
+        try {
+          const fetched = await fetchVideoFromApi(videoId, fetchImpl);
+          if (fetched.cues.length > 0 && Object.hasOwn(stateRef.current.tutorials, videoId)) {
+            transcript = fetched.cues;
+            setCuesByVideo((prev) => ({ ...prev, [videoId]: fetched.cues }));
+            void saveTranscriptCache(storage, videoId, fetched.cues);
+          }
+          if (fetched.metadata.durationSec > 0) {
+            refreshedMeta = {
+              ...active.metadata,
+              ...fetched.metadata
+            };
+          }
+        } catch {
+          // API unavailable; fall through to the missing-captions error below.
+        }
+      }
+
+      if (transcript.length === 0) {
+        setAiErrorState({
+          videoId,
+          message: 'This video has no captions, so the AI filter cannot run. Import the video again.'
+        });
+        return;
+      }
+
       const result = await analyzeVideoWithApi(
         {
           videoId,
-          videoTitle: active.metadata.title || undefined,
-          durationSec: active.metadata.durationSec,
+          videoTitle: refreshedMeta.title || undefined,
+          durationSec: refreshedMeta.durationSec,
           cues: transcript,
-          targetSegmentSec: current.settings.defaultSegmentSec,
+          targetSegmentSec: active.segmentConfig?.targetSegmentSec ?? current.settings.defaultSegmentSec,
           aiConfig: current.settings.ai
         },
         fetchImpl
       );
       if (result.reels.length === 0) {
-        setAiError('The AI did not return any reels. Try again or choose another provider.');
+        setAiErrorState({
+          videoId,
+          message: 'The AI did not return any reels. Try again or choose another provider.'
+        });
         return;
       }
       // Read the tutorial again. The user may have opened another one during the request.
@@ -538,11 +589,23 @@ export function App(props: AppProps = {}) {
       if (!latestTutorial) {
         return;
       }
-      commit(upsertTutorial(latest, withAiReels(latestTutorial, result.reels)));
+      const nextTutorial = withAiReels(
+        { ...latestTutorial, metadata: refreshedMeta, transcriptStatus: 'available' },
+        result.reels
+      );
+      commit(upsertTutorial(latest, nextTutorial));
+      const coreCount = result.reels.filter((r) => r.relevance === 'core').length;
+      const exampleCount = result.reels.filter((r) => r.relevance === 'example').length;
+      const fillerCount = result.reels.filter((r) => r.relevance === 'filler').length;
+      setAiNoticeState({
+        videoId,
+        message: `AI split complete: ${result.reels.length} topics (${coreCount} core, ${exampleCount} example, ${fillerCount} filler).`
+      });
     } catch (error) {
-      setAiError(messageOf(error, 'AI analysis failed.'));
+      setAiErrorState({ videoId, message: messageOf(error, 'AI analysis failed.') });
     } finally {
-      setAiBusy(false);
+      aiInFlightRef.current = false;
+      setAiBusyVideoId((prev) => (prev === videoId ? null : prev));
     }
   }
 
@@ -559,7 +622,8 @@ export function App(props: AppProps = {}) {
     if (nextCues.length > 0) {
       void saveTranscriptCache(storage, next.metadata.videoId, nextCues);
     }
-    setAiError(null);
+    setAiErrorState(null);
+    setAiNoticeState(null);
     setResplitNotice(null);
     setPlayback(null);
     setView('watch');
@@ -593,6 +657,8 @@ export function App(props: AppProps = {}) {
   function openTutorial(videoId: string): void {
     commit(setActiveVideo(stateRef.current, videoId));
     setPlayback(null);
+    setAiNoticeState(null);
+    setAiErrorState(null);
     setResplitNotice(null);
     setView('watch');
     if (!cuesByVideo[videoId]) {
@@ -649,7 +715,7 @@ export function App(props: AppProps = {}) {
 
     const stats = getTutorialProgressStats(tutorial);
     return (
-      <div className="mx-auto flex w-full max-w-[1400px] min-w-0 flex-col gap-3">
+      <div className="mx-auto flex w-full min-w-0 flex-col gap-2">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <div className="min-w-0 flex-1">
             <ProgressHud
@@ -683,6 +749,7 @@ export function App(props: AppProps = {}) {
           completedReelIds={tutorial.completedReelIds}
           watchMode={tutorial.watchMode}
           reelEndBehavior={tutorial.reelEndBehavior}
+          playbackRate={state.settings.playbackRate}
           fillerPlaybackRate={state.settings.fillerPlaybackRate}
           fillerPanel={state.settings.fillerPanel}
           createPlayer={createPlayer}
@@ -694,7 +761,13 @@ export function App(props: AppProps = {}) {
           onUpdateFillerPanel={updateFiller}
           onChangeWatchMode={changeWatchMode}
           onChangeEndBehavior={changeEndBehavior}
+          onChangePlaybackRate={changePlaybackRate}
           onOpenResplit={openResplitFromWatch}
+          onRunAIAnalysis={() => void runAiAnalysis()}
+          isAnalyzingAI={aiBusy}
+          aiAvailable={state.settings.ai.provider !== 'none'}
+          aiNotice={aiNotice}
+          aiError={aiError}
         />
 
         {bookmarksOpen ? (
@@ -758,6 +831,7 @@ export function App(props: AppProps = {}) {
         fillerPlaybackRate={state.settings.fillerPlaybackRate}
         isAnalyzingAI={aiBusy}
         aiAvailable={state.settings.ai.provider !== 'none'}
+        aiNotice={aiNotice}
         aiError={aiError}
         onReplan={replan}
         onChangeWatchMode={changeWatchMode}
@@ -799,7 +873,7 @@ export function App(props: AppProps = {}) {
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-50">
       <header className="sticky top-0 z-30 border-b border-white/10 bg-zinc-950/90 backdrop-blur">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-3 py-1.5 sm:px-5">
+        <div className="mx-auto flex w-full flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-3 py-1 sm:px-4">
           <div className="flex min-w-0 items-center gap-3">
             <h1 className="shrink-0 text-lg font-bold tracking-tight text-emerald-300">FocusReels</h1>
             <p className="max-w-[12rem] truncate text-xs text-zinc-400 sm:max-w-xs" aria-live="polite">
@@ -844,7 +918,7 @@ export function App(props: AppProps = {}) {
         </div>
       </header>
 
-      <main className={view === 'watch' ? 'mx-auto max-w-[1440px] px-3 py-2 sm:px-5' : 'mx-auto max-w-6xl px-4 py-6'}>
+      <main className={view === 'watch' ? 'w-full px-2 py-1.5 sm:px-3' : 'mx-auto max-w-6xl px-4 py-6'}>
         <div role="tabpanel" id="panel-main" aria-labelledby={`tab-${view}`}>
           {view === 'watch' ? renderWatch() : null}
           {view === 'plan' ? (

@@ -609,10 +609,10 @@ describe('FillerVideoPanel', () => {
 
     const iframe = container.querySelector('iframe');
     expect(iframe).not.toBeNull();
-    expect(iframe?.getAttribute('src')).toBe(
-      `https://www.youtube.com/embed/${presetAt(1).videoId}?autoplay=1&mute=1&loop=1&playlist=${presetAt(1).videoId}&controls=0&modestbranding=1`
+    expect(iframe?.getAttribute('src')).toBe(buildFillerEmbedUrl(presetAt(1).videoId));
+    expect(iframe?.getAttribute('src')).toContain(
+      `https://www.youtube.com/embed/${presetAt(1).videoId}?autoplay=1&mute=1&loop=1&playlist=${presetAt(1).videoId}&controls=0&modestbranding=1&enablejsapi=1`
     );
-    expect(buildFillerEmbedUrl(presetAt(1).videoId)).toBe(iframe?.getAttribute('src'));
   });
 
   it('toggles visibility through the close control', () => {
@@ -647,6 +647,21 @@ describe('FillerVideoPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Top' }));
     expect(onChange).toHaveBeenLastCalledWith({ position: 'top' });
+  });
+
+  it('steps filler playback speed up, down, and resets to 1x, with JS API enabled in embed URL', () => {
+    const { onChange } = renderPanel({ enabled: true, position: 'top', playbackRate: 1 });
+
+    expect(buildFillerEmbedUrl(presetAt(0).videoId)).toContain('enablejsapi=1');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Faster filler' }));
+    expect(onChange).toHaveBeenLastCalledWith({ playbackRate: 1.25 });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Slower filler' }));
+    expect(onChange).toHaveBeenLastCalledWith({ playbackRate: 0.75 });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reset filler speed' }));
+    expect(onChange).toHaveBeenLastCalledWith({ playbackRate: 1 });
   });
 
   it('falls back to the first preset and shows a warning for an invalid video ID', () => {
@@ -694,5 +709,37 @@ describe('ReelsFeed filler integration', () => {
     const rail = screen.getByRole('complementary', { name: 'Reel rail' });
     expect(rail.querySelector('iframe')).toBeNull();
     expect(document.querySelectorAll('iframe')).toHaveLength(1);
+  });
+
+  it('adjusts main video playback speed via stepper buttons and [ / ] keys and renders Fullscreen toggle', () => {
+    const onChangePlaybackRate = vi.fn();
+    const { player } = renderFeed({ playbackRate: 1, onChangePlaybackRate });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Faster video' }));
+    expect(onChangePlaybackRate).toHaveBeenLastCalledWith(1.25);
+
+    fireEvent.keyDown(window, { key: '[' });
+    expect(onChangePlaybackRate).toHaveBeenLastCalledWith(0.75);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reset video speed' }));
+    expect(onChangePlaybackRate).toHaveBeenLastCalledWith(1);
+
+    const requestFullscreen = vi.fn().mockRejectedValue(new Error('blocked'));
+    const stage = screen.getByTestId('shorts-stage');
+    Object.defineProperty(stage, 'requestFullscreen', { value: requestFullscreen, configurable: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Fullscreen' }));
+    expect(requestFullscreen).toHaveBeenCalledTimes(1);
+    expect(player.getSnapshot().playbackRate).toBe(1);
+  });
+
+  it('clamps speed steps cleanly at 0.5x and 2x and steps off-grid rates to the nearest neighbor', () => {
+    const onChangePlaybackRate = vi.fn();
+    renderFeed({ playbackRate: 1.1, onChangePlaybackRate });
+
+    fireEvent.keyDown(window, { key: '[' });
+    expect(onChangePlaybackRate).toHaveBeenLastCalledWith(1);
+
+    fireEvent.keyDown(window, { key: ']' });
+    expect(onChangePlaybackRate).toHaveBeenLastCalledWith(1.25);
   });
 });

@@ -23,6 +23,7 @@ export interface StudyPlanPanelProps {
   fillerPlaybackRate?: number;
   isAnalyzingAI?: boolean;
   aiAvailable?: boolean;
+  aiNotice?: string | null;
   aiError?: string | null;
   onReplan: (nextConfig: StudyPlanConfig) => void;
   onChangeWatchMode: (mode: WatchMode) => void;
@@ -102,6 +103,7 @@ export function StudyPlanPanel({
   fillerPlaybackRate = DEFAULT_FILLER_RATE,
   isAnalyzingAI = false,
   aiAvailable = true,
+  aiNotice = null,
   aiError = null,
   onReplan,
   onChangeWatchMode,
@@ -534,6 +536,15 @@ export function StudyPlanPanel({
             <button type="submit" className={buttonClass}>
               Apply new split
             </button>
+            <button
+              type="button"
+              onClick={onRunAIAnalysis}
+              disabled={isAnalyzingAI}
+              aria-busy={isAnalyzingAI}
+              className={secondaryButtonClass}
+            >
+              {isAnalyzingAI ? 'Running AI split…' : aiAvailable ? 'Run AI Topic Split' : 'Configure AI Topic Split'}
+            </button>
           </div>
         </form>
       ) : null}
@@ -597,6 +608,11 @@ export function StudyPlanPanel({
             </>
           ) : null}
         </div>
+        {aiNotice ? (
+          <p role="status" className="mt-3 text-sm text-emerald-300">
+            {aiNotice}
+          </p>
+        ) : null}
         {aiError ? (
           <p role="alert" className="mt-3 text-sm text-amber-300">
             {aiError}

@@ -653,9 +653,14 @@ test.describe('Journey 6: desktop Shorts theater stage', () => {
     await expect(videoStage).toBeVisible();
     const box = await videoStage.boundingBox();
     expect(box).not.toBeNull();
-    expect(box!.width, 'video stage dominates desktop width').toBeGreaterThanOrEqual(900);
-    expect(box!.height, 'video stage has generous theater height').toBeGreaterThanOrEqual(500);
+    expect(box!.width, 'video stage dominates desktop width').toBeGreaterThanOrEqual(1050);
+    expect(box!.height, 'video stage leverages viewport height').toBeGreaterThanOrEqual(580);
     expect(box!.y + box!.height, 'video stage fits cleanly above the fold').toBeLessThanOrEqual(860);
+
+    // Verify simple video speed stepper and fullscreen button right on Watch.
+    await reelsFeed(page).getByRole('button', { name: 'Faster video' }).click();
+    await expect(reelsFeed(page).getByRole('button', { name: 'Reset video speed' })).toHaveText('1.25x');
+    await expect(reelsFeed(page).getByRole('button', { name: 'Fullscreen' })).toBeVisible();
 
     // Toggle split-screen filler and confirm it embeds directly ON TOP of video-stage with 0px gap.
     await reelsFeed(page).getByRole('button', { name: 'Filler', exact: true }).click();
@@ -663,6 +668,10 @@ test.describe('Journey 6: desktop Shorts theater stage', () => {
     const fillerRegion = shortsStage.getByRole('region', { name: 'Filler video' });
     await expect(fillerRegion).toBeVisible();
     await expect(fillerRegion).toHaveAttribute('data-position', 'top');
+
+    // Verify filler speed stepper right on the filler overlay bar.
+    await fillerRegion.getByRole('button', { name: 'Faster filler' }).click();
+    await expect(fillerRegion.getByRole('button', { name: 'Reset filler speed' })).toHaveText('1.25x');
 
     const fillerBox = await fillerRegion.boundingBox();
     const videoWithFillerBox = await videoStage.boundingBox();
@@ -675,7 +684,7 @@ test.describe('Journey 6: desktop Shorts theater stage', () => {
       Math.abs(videoWithFillerBox!.y - (fillerBox!.y + fillerBox!.height)),
       'zero seam between filler and tutorial video'
     ).toBeLessThanOrEqual(1);
-    expect(videoWithFillerBox!.width, 'tutorial video stays wide even with filler on').toBeGreaterThanOrEqual(800);
+    expect(videoWithFillerBox!.width, 'tutorial video stays wide even with filler on').toBeGreaterThanOrEqual(900);
     expect(stageBox!.y + stageBox!.height, 'split-screen stage fits comfortably in viewport').toBeLessThanOrEqual(900);
   });
 });
