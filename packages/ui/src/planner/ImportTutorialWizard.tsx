@@ -4,6 +4,7 @@ import {
   generateFixedReels,
   parseYouTubeUrl,
   toDateIso,
+  type SegmentStrategy,
   type StudyPlanConfig
 } from '@focusreels/core';
 import { readWholeNumber } from './format.js';
@@ -13,6 +14,7 @@ export type ImportPlanMode = 'days' | 'minutes-per-day';
 export interface ImportTutorialInput {
   url: string;
   videoId: string;
+  strategy?: SegmentStrategy;
   segmentSec: number;
   overlapSec: number;
   planMode: ImportPlanMode;
@@ -35,7 +37,12 @@ export interface ImportTutorialWizardProps {
   onImport: (input: ImportTutorialInput) => void | Promise<void>;
 }
 
-const SEGMENT_OPTIONS_SEC = [30, 60, 90, 120] as const;
+const SEGMENT_OPTIONS_SEC = [30, 60, 90, 120, 180] as const;
+const IMPORT_STRATEGIES: ReadonlyArray<{ value: SegmentStrategy; label: string }> = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'topics', label: 'Topics (concepts)' },
+  { value: 'fixed', label: 'Fixed length' }
+];
 const REELS_PER_SET_OPTIONS = [5, 10] as const;
 const OVERLAP_ON_SEC = 2;
 const DEFAULT_SEGMENT_SEC = 60;
@@ -140,6 +147,7 @@ export function ImportTutorialWizard({
 
   const [url, setUrl] = useState('');
   const [submitAttempted, setSubmitAttempted] = useState(false);
+  const [strategy, setStrategy] = useState<SegmentStrategy>('auto');
   const [segmentSec, setSegmentSec] = useState<number>(() =>
     pickOption(SEGMENT_OPTIONS_SEC, defaultSegmentSec, DEFAULT_SEGMENT_SEC)
   );
@@ -214,6 +222,7 @@ export function ImportTutorialWizard({
     void onImport({
       url: trimmedUrl,
       videoId: parsed.videoId,
+      ...(strategy !== 'auto' ? { strategy } : {}),
       segmentSec,
       overlapSec: overlapOn ? OVERLAP_ON_SEC : 0,
       planMode,
@@ -254,6 +263,30 @@ export function ImportTutorialWizard({
           </p>
         ) : null}
       </div>
+
+      <fieldset>
+        <legend className={legendClass}>Split style</legend>
+        <div className="flex flex-wrap gap-2">
+          {IMPORT_STRATEGIES.map((option) => (
+            <label key={option.value} className={choiceClass}>
+              <input
+                type="radio"
+                name={`${baseId}-strategy`}
+                value={option.value}
+                checked={strategy === option.value}
+                onChange={() => {
+                  setStrategy(option.value);
+                  if (option.value === 'topics' && segmentSec < 90) {
+                    setSegmentSec(120);
+                  }
+                }}
+                className="sr-only"
+              />
+              {option.label}
+            </label>
+          ))}
+        </div>
+      </fieldset>
 
       <fieldset>
         <legend className={legendClass}>Reel length</legend>

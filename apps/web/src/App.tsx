@@ -8,10 +8,15 @@ import {
   createWebLocalStorageAdapter,
   getTutorialProgressStats,
   loadAppState,
+  loadTranscriptCache,
   markReelCompleted,
+  previewResplit,
   removeStepBookmark,
+  removeTranscriptCache,
   removeTutorial,
+  resplitTutorial,
   saveAppState,
+  saveTranscriptCache,
   setActiveVideo,
   toDateIso,
   unmarkReelCompleted,
@@ -25,6 +30,8 @@ import {
   type PlayerAdapter,
   type ReelEndBehavior,
   type ReelSegment,
+  type ResplitPreview,
+  type ResplitRequest,
   type StepBookmark,
   type StorageAdapter,
   type StudyPlanConfig,
@@ -56,6 +63,7 @@ import {
   clampIndex,
   dailyTargetCount,
   fullIndexOf,
+  makeTutorialReelGenerator,
   messageOf,
   reelIndexForBookmark,
   visibleIndexOf,
@@ -83,9 +91,9 @@ const VIEW_TABS: ReadonlyArray<{ value: View; label: string }> = [
 ];
 
 const BUTTON_PRIMARY =
-  'inline-flex min-h-11 items-center rounded-lg bg-emerald-500 px-4 text-sm font-semibold text-zinc-950 hover:bg-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300';
+  'inline-flex min-h-9 items-center rounded-lg bg-emerald-500 px-3.5 text-sm font-semibold text-zinc-950 hover:bg-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300';
 const BUTTON_SECONDARY =
-  'inline-flex min-h-11 items-center rounded-lg border border-zinc-700 px-4 text-sm font-medium text-zinc-200 hover:bg-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400';
+  'inline-flex min-h-9 items-center rounded-lg border border-zinc-700 px-3 text-xs font-medium text-zinc-200 hover:bg-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 sm:text-sm';
 const PANEL =
   'rounded-2xl border border-zinc-800 bg-zinc-900 p-6 text-zinc-100';
 
@@ -157,17 +165,27 @@ export function App(props: AppProps = {}) {
   const [aiError, setAiError] = useState<string | null>(null);
   const [importBusy, setImportBusy] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
+  const [resplitFocusToken, setResplitFocusToken] = useState(0);
+  const [resplitNotice, setResplitNotice] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     loadAppState(storage)
-      .then((loaded) => {
+      .then(async (loaded) => {
         if (cancelled) {
           return;
         }
         stateRef.current = loaded;
         setState(loaded);
         setHydrated(true);
+
+        const activeId = loaded.activeVideoId;
+        if (activeId) {
+          const cachedCues = await loadTranscriptCache(storage, activeId);
+          if (!cancelled && cachedCues.length > 0) {
+            setCuesByVideo((prev) => ({ ...prev, [activeId]: cachedCues }));
+          }
+        }
       })
       .catch(() => {
         // Leave hydrated false so an empty initial state never overwrites persisted progress.
@@ -398,6 +416,73 @@ export function App(props: AppProps = {}) {
     selectVisibleReel(index);
   }
 
+  function stateWithLatestPlayback(base: AppState, active: TutorialRecord): AppState {
+    if (!playback || !activeReel || playback.reelId !== activeReel.id) {
+      return base;
+    }
+    return updatePlaybackPosition(base, active.metadata.videoId, storedFullIndex, playback.timeSec);
+  }
+
+  function handlePreviewResplit(request: ResplitRequest): ResplitPreview {
+    const current = stateRef.current;
+    const active = tutorialOf(current);
+    if (!active) {
+      return {
+        reelsBefore: 0,
+        reelsAfter: 0,
+        completedBefore: 0,
+        completedAfter: 0,
+        frozenCount: 0,
+        reopenedCount: 0,
+        bookmarkCount: 0,
+        bookmarksRemapped: 0,
+        resumeReelNumber: 1,
+        resumeTimeSec: 0
+      };
+    }
+    const cues = cuesByVideo[active.metadata.videoId] ?? [];
+    const synced = stateWithLatestPlayback(current, active);
+    return previewResplit(
+      synced,
+      active.metadata.videoId,
+      request,
+      makeTutorialReelGenerator(active, cues),
+      new Date().toISOString()
+    );
+  }
+
+  function handleApplyResplit(request: ResplitRequest): void {
+    const current = stateRef.current;
+    const active = tutorialOf(current);
+    if (!active) {
+      return;
+    }
+    const videoId = active.metadata.videoId;
+    const cues = cuesByVideo[videoId] ?? [];
+    const synced = stateWithLatestPlayback(current, active);
+    const outcome = resplitTutorial(
+      synced,
+      videoId,
+      request,
+      makeTutorialReelGenerator(active, cues),
+      new Date().toISOString()
+    );
+    commit(outcome.state);
+    setPlayback(null);
+    const updated = outcome.state.tutorials[videoId];
+    setResplitNotice(
+      updated
+        ? `Updated to ${updated.reels.length} reels. Progress and XP preserved.`
+        : 'Split updated.'
+    );
+  }
+
+  function openResplitFromWatch(): void {
+    setResplitNotice(null);
+    setResplitFocusToken((n) => n + 1);
+    selectView('plan');
+  }
+
   async function runAiAnalysis(): Promise<void> {
     const current = stateRef.current;
     const active = tutorialOf(current);
@@ -457,7 +542,11 @@ export function App(props: AppProps = {}) {
     const merged = carryOverProgress(current.tutorials[next.metadata.videoId], next);
     commit(setActiveVideo(upsertTutorial(current, merged), next.metadata.videoId));
     setCuesByVideo((previous) => ({ ...previous, [next.metadata.videoId]: nextCues }));
+    if (nextCues.length > 0) {
+      void saveTranscriptCache(storage, next.metadata.videoId, nextCues);
+    }
     setAiError(null);
+    setResplitNotice(null);
     setPlayback(null);
     setView('watch');
   }
@@ -490,11 +579,20 @@ export function App(props: AppProps = {}) {
   function openTutorial(videoId: string): void {
     commit(setActiveVideo(stateRef.current, videoId));
     setPlayback(null);
+    setResplitNotice(null);
     setView('watch');
+    if (!cuesByVideo[videoId]) {
+      void loadTranscriptCache(storage, videoId).then((cachedCues) => {
+        if (cachedCues.length > 0) {
+          setCuesByVideo((prev) => ({ ...prev, [videoId]: cachedCues }));
+        }
+      });
+    }
   }
 
   function deleteTutorial(videoId: string): void {
     commit(removeTutorial(stateRef.current, videoId));
+    void removeTranscriptCache(storage, videoId);
     setCuesByVideo((previous) => {
       const { [videoId]: _removed, ...remaining } = previous;
       return remaining;
@@ -582,6 +680,7 @@ export function App(props: AppProps = {}) {
           onUpdateFillerPanel={updateFiller}
           onChangeWatchMode={changeWatchMode}
           onChangeEndBehavior={changeEndBehavior}
+          onOpenResplit={openResplitFromWatch}
         />
 
         {bookmarksOpen ? (
@@ -635,6 +734,7 @@ export function App(props: AppProps = {}) {
         </section>
       );
     }
+    const cachedCues = cuesByVideo[tutorial.metadata.videoId] ?? [];
     return (
       <StudyPlanPanel
         key={tutorial.metadata.videoId}
@@ -650,6 +750,13 @@ export function App(props: AppProps = {}) {
         onRunAIAnalysis={() => void runAiAnalysis()}
         onOpenAISettings={() => setAiSettingsOpen(true)}
         onJumpToReel={jumpToVisibleReel}
+        onPreviewResplit={handlePreviewResplit}
+        onApplyResplit={handleApplyResplit}
+        hasTranscriptOrChapters={
+          cachedCues.length > 0 || (tutorial.metadata.chapters?.length ?? 0) > 0
+        }
+        resplitFocusToken={resplitFocusToken}
+        resplitNotice={resplitNotice}
       />
     );
   }
@@ -677,7 +784,7 @@ export function App(props: AppProps = {}) {
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-50">
       <header className="sticky top-0 z-30 border-b border-white/10 bg-zinc-950/90 backdrop-blur">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 py-2 sm:px-5">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-3 py-1.5 sm:px-5">
           <div className="flex min-w-0 items-center gap-3">
             <h1 className="shrink-0 text-lg font-bold tracking-tight text-emerald-300">FocusReels</h1>
             <p className="max-w-[12rem] truncate text-xs text-zinc-400 sm:max-w-xs" aria-live="polite">
@@ -722,7 +829,7 @@ export function App(props: AppProps = {}) {
         </div>
       </header>
 
-      <main className={view === 'watch' ? 'mx-auto max-w-[1440px] px-3 py-3 sm:px-5' : 'mx-auto max-w-6xl px-4 py-6'}>
+      <main className={view === 'watch' ? 'mx-auto max-w-[1440px] px-3 py-2 sm:px-5' : 'mx-auto max-w-6xl px-4 py-6'}>
         <div role="tabpanel" id="panel-main" aria-labelledby={`tab-${view}`}>
           {view === 'watch' ? renderWatch() : null}
           {view === 'plan' ? (

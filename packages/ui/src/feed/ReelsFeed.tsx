@@ -121,6 +121,8 @@ export interface ReelsFeedProps {
   onUpdateFillerPanel: (patch: Partial<FillerPanelSettings>) => void;
   onChangeWatchMode: (mode: WatchMode) => void;
   onChangeEndBehavior: (behavior: ReelEndBehavior) => void;
+  /** Optional quick button to open the Re-split & Topics controls in Plan. */
+  onOpenResplit?: () => void;
 }
 
 interface LiveState extends ReelsFeedProps {
@@ -152,7 +154,8 @@ export function ReelsFeed(props: ReelsFeedProps) {
     onBookmarkReel,
     onUpdateFillerPanel,
     onChangeWatchMode,
-    onChangeEndBehavior
+    onChangeEndBehavior,
+    onOpenResplit
   } = props;
 
   const reelCount = reels.length;
@@ -432,7 +435,9 @@ export function ReelsFeed(props: ReelsFeedProps) {
   const badge = activeReel ? (RELEVANCE_BADGES[activeReel.relevance] ?? RELEVANCE_BADGES.core) : undefined;
   const fillerActive = fillerPanel.enabled;
   const isSideFiller = fillerActive && fillerPanel.position === 'side';
+  const isTopFiller = fillerActive && fillerPanel.position === 'top';
   const isBottomFiller = fillerActive && fillerPanel.position === 'bottom';
+  const isStackedFiller = isTopFiller || isBottomFiller;
 
   const previousIndices = Array.from(
     { length: Math.min(RAIL_BEFORE, activeIndex) },
@@ -471,28 +476,32 @@ export function ReelsFeed(props: ReelsFeedProps) {
 
   const fillerNode = <FillerVideoPanel settings={fillerPanel} onChange={onUpdateFillerPanel} compact />;
 
-  const stageWrapperClass = isBottomFiller
-    ? 'mx-auto flex h-[76dvh] min-h-[480px] w-full max-w-[680px] flex-col overflow-hidden rounded-3xl bg-black shadow-2xl ring-1 ring-white/15'
+  const stageWrapperClass = isStackedFiller
+    ? 'mx-auto flex w-[min(100%,1220px,calc((100dvh-11.5rem-var(--filler-h))*16/9))] flex-col overflow-hidden rounded-3xl bg-black shadow-2xl ring-1 ring-white/15 [--filler-h:clamp(5.5rem,18dvh,10.5rem)]'
     : isSideFiller
-      ? 'grid w-full max-w-[1160px] grid-cols-1 overflow-hidden rounded-3xl bg-black shadow-2xl ring-1 ring-white/15 lg:h-[70dvh] lg:min-h-[480px] lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]'
-      : 'relative w-full max-w-[980px] overflow-hidden rounded-3xl bg-black shadow-2xl ring-1 ring-white/15';
+      ? 'grid w-full max-w-[1320px] grid-cols-1 overflow-hidden rounded-3xl bg-black shadow-2xl ring-1 ring-white/15 lg:h-[calc(100dvh-11.5rem)] lg:min-h-[480px] lg:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)]'
+      : 'relative mx-auto w-[min(100%,1220px,calc((100dvh-11.5rem)*16/9))] overflow-hidden rounded-3xl bg-black shadow-2xl ring-1 ring-white/15';
 
-  const videoBoxClass = isBottomFiller
-    ? 'relative min-h-0 flex-[60] w-full overflow-hidden bg-black'
-    : isSideFiller
-      ? 'relative aspect-video w-full overflow-hidden bg-black lg:aspect-auto lg:h-full'
-      : 'relative aspect-video w-full max-h-[72dvh] overflow-hidden bg-black';
+  const videoBoxClass = isSideFiller
+    ? 'relative aspect-video w-full overflow-hidden bg-black lg:aspect-auto lg:h-full'
+    : 'relative aspect-video w-full overflow-hidden bg-black';
+
+  const fillerSlotClass = isTopFiller
+    ? 'order-first h-[var(--filler-h)] w-full shrink-0 overflow-hidden bg-black'
+    : isBottomFiller
+      ? 'h-[var(--filler-h)] w-full shrink-0 overflow-hidden bg-black'
+      : 'aspect-video w-full overflow-hidden bg-black lg:aspect-auto lg:h-full';
 
   return (
     <section
       aria-label="Reels feed"
-      className="mx-auto flex w-full max-w-[1360px] min-w-0 flex-col gap-3 text-zinc-100"
+      className="mx-auto flex w-full max-w-[1440px] min-w-0 flex-col gap-2 text-zinc-100"
     >
-      {/* YouTube Shorts-inspired centerpiece: dominant video stage + floating right action rail + scroll arrows */}
-      <div className="flex w-full min-w-0 flex-col items-center justify-center gap-3 sm:flex-row sm:items-center lg:gap-5">
+      {/* YouTube Shorts-inspired centerpiece: massive video stage + floating right action rail + scroll arrows */}
+      <div className="flex w-full min-w-0 flex-col items-center justify-center gap-2.5 sm:flex-row sm:items-center lg:gap-4">
         <div className="flex w-full min-w-0 flex-1 flex-col items-center">
           <div data-testid="shorts-stage" className={stageWrapperClass}>
-            {/* Main tutorial video viewport */}
+            {/* Main tutorial video viewport (kept first in DOM so toggling/moving filler never remounts player) */}
             <div data-testid="video-stage" className={videoBoxClass}>
               <div ref={containerRef} className="absolute inset-0 [&>iframe]:h-full [&>iframe]:w-full" />
               <div
@@ -511,20 +520,17 @@ export function ReelsFeed(props: ReelsFeedProps) {
                 ) : null}
               </div>
 
-              {/* Top floating reel counter pill */}
-              <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-2 bg-gradient-to-b from-black/70 via-black/25 to-transparent px-4 py-3">
-                <span className="rounded-full bg-black/60 px-2.5 py-0.5 text-xs font-semibold text-zinc-100 ring-1 ring-white/15 backdrop-blur-sm">
-                  {reelCount > 0 ? `Reel ${activeIndex + 1} of ${reelCount}` : 'No reels'}
-                </span>
-                <span className="rounded-full bg-black/60 px-2.5 py-0.5 text-xs tabular-nums text-zinc-300 ring-1 ring-white/10 backdrop-blur-sm">
-                  {completedCount} of {reelCount} done
-                </span>
-              </div>
-
-              {/* Bottom gradient overlay with relevance badge, title, summary, and full-bleed scrub bar (YouTube Shorts style) */}
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/90 via-black/60 to-transparent px-4 pb-3 pt-12">
+              {/* Bottom gradient overlay: reel counter, relevance badge, title, summary, and full-bleed scrub bar.
+                  Top edge stays completely clear so a top filler video touches the tutorial video with 0px seam. */}
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-4 pb-2.5 pt-8">
                 <article aria-live="polite" className="min-w-0 space-y-1 pr-2">
                   <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-full bg-black/65 px-2.5 py-0.5 text-[11px] font-semibold text-zinc-100 ring-1 ring-white/15 backdrop-blur-sm">
+                      {reelCount > 0 ? `Reel ${activeIndex + 1} of ${reelCount}` : 'No reels'}
+                    </span>
+                    <span className="rounded-full bg-black/60 px-2 py-0.5 text-[11px] tabular-nums text-zinc-300 ring-1 ring-white/10 backdrop-blur-sm">
+                      {completedCount} of {reelCount} done
+                    </span>
                     {badge ? (
                       <span
                         className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset backdrop-blur-sm ${badge.className}`}
@@ -552,7 +558,7 @@ export function ReelsFeed(props: ReelsFeedProps) {
                   ) : null}
                 </article>
 
-                <div className="pointer-events-auto mt-2 flex min-w-0 items-center gap-2.5 text-[11px] tabular-nums text-zinc-300">
+                <div className="pointer-events-auto mt-1.5 flex min-w-0 items-center gap-2.5 text-[11px] tabular-nums text-zinc-300">
                   <span>{formatTimestamp(activeReel ? activeReel.startSec + reelOffsetSec : 0)}</span>
                   <input
                     type="range"
@@ -574,19 +580,12 @@ export function ReelsFeed(props: ReelsFeedProps) {
               </div>
             </div>
 
-            {/* Embedded seamless split-screen filler video when enabled */}
-            {isBottomFiller ? (
-              <div className="min-h-0 flex-[40] w-full border-t border-white/15">{fillerNode}</div>
-            ) : null}
-            {isSideFiller ? (
-              <div className="aspect-video w-full border-t border-white/15 lg:aspect-auto lg:h-full lg:border-l lg:border-t-0">
-                {fillerNode}
-              </div>
-            ) : null}
+            {/* Single embedded zero-seam split-screen filler slot (order-first puts it directly above video in top mode) */}
+            {fillerActive ? <div className={fillerSlotClass}>{fillerNode}</div> : null}
           </div>
 
           {/* Slim single-line utility bar neatly tucked below the video stage */}
-          <div className="mt-2.5 flex w-full max-w-[980px] flex-wrap items-center justify-between gap-2 px-1 text-xs text-zinc-400">
+          <div className="mt-2 flex w-full max-w-[1220px] flex-wrap items-center justify-between gap-2 px-1 text-xs text-zinc-400">
             <div className="flex flex-wrap items-center gap-2">
               <label className="flex items-center gap-1.5">
                 <span className="text-zinc-400">Watch mode</span>
@@ -618,6 +617,15 @@ export function ReelsFeed(props: ReelsFeedProps) {
                   ))}
                 </select>
               </label>
+              {onOpenResplit ? (
+                <button
+                  type="button"
+                  onClick={onOpenResplit}
+                  className="inline-flex min-h-9 items-center rounded-full border border-white/10 bg-zinc-900/90 px-3 text-xs font-medium text-zinc-200 transition-colors hover:bg-zinc-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400"
+                >
+                  Re-split
+                </button>
+              ) : null}
             </div>
             <p className="hidden text-[11px] text-zinc-400 md:block">
               Keys: ↑/↓ reel · Space play · b bookmark · c complete &amp; next
@@ -629,9 +637,9 @@ export function ReelsFeed(props: ReelsFeedProps) {
         <div
           role="group"
           aria-label="Reel actions"
-          className="flex shrink-0 flex-wrap items-center justify-center gap-2.5 sm:flex-col sm:gap-3"
+          className="flex shrink-0 flex-wrap items-center justify-center gap-2 sm:flex-col sm:gap-2.5"
         >
-          <div className="flex flex-col items-center gap-1">
+          <div className="flex flex-col items-center gap-0.5">
             <button
               type="button"
               aria-label="Complete & Next"
@@ -642,10 +650,10 @@ export function ReelsFeed(props: ReelsFeedProps) {
             >
               <Check aria-hidden="true" className="size-6 stroke-[2.5]" />
             </button>
-            <span className="text-[11px] font-medium text-emerald-300">Complete</span>
+            <span className="text-[11px] font-medium text-emerald-300 [@media(max-height:800px)]:hidden">Complete</span>
           </div>
 
-          <div className="flex flex-col items-center gap-1">
+          <div className="flex flex-col items-center gap-0.5">
             <button
               type="button"
               aria-label={snapshot.isPlaying ? 'Pause' : 'Play'}
@@ -660,10 +668,12 @@ export function ReelsFeed(props: ReelsFeedProps) {
                 <Play aria-hidden="true" className="ml-0.5 size-5" />
               )}
             </button>
-            <span className="text-[11px] text-zinc-400">{snapshot.isPlaying ? 'Pause' : 'Play'}</span>
+            <span className="text-[11px] text-zinc-400 [@media(max-height:800px)]:hidden">
+              {snapshot.isPlaying ? 'Pause' : 'Play'}
+            </span>
           </div>
 
-          <div className="flex flex-col items-center gap-1">
+          <div className="flex flex-col items-center gap-0.5">
             <button
               type="button"
               aria-label="2x Hold"
@@ -688,11 +698,11 @@ export function ReelsFeed(props: ReelsFeedProps) {
             >
               <Zap aria-hidden="true" className="size-5" />
             </button>
-            <span className="text-[11px] text-zinc-400">2x Hold</span>
+            <span className="text-[11px] text-zinc-400 [@media(max-height:800px)]:hidden">2x Hold</span>
           </div>
 
           {onBookmarkReel ? (
-            <div className="flex flex-col items-center gap-1">
+            <div className="flex flex-col items-center gap-0.5">
               <button
                 type="button"
                 aria-label="Bookmark"
@@ -703,11 +713,11 @@ export function ReelsFeed(props: ReelsFeedProps) {
               >
                 <Bookmark aria-hidden="true" className="size-5" />
               </button>
-              <span className="text-[11px] text-zinc-400">Save</span>
+              <span className="text-[11px] text-zinc-400 [@media(max-height:800px)]:hidden">Save</span>
             </div>
           ) : null}
 
-          <div className="flex flex-col items-center gap-1">
+          <div className="flex flex-col items-center gap-0.5">
             <button
               type="button"
               aria-label="Filler"
@@ -718,11 +728,13 @@ export function ReelsFeed(props: ReelsFeedProps) {
             >
               <Sparkles aria-hidden="true" className="size-5" />
             </button>
-            <p aria-hidden="true" className="text-[11px] text-zinc-400">Filler</p>
+            <p aria-hidden="true" className="text-[11px] text-zinc-400 [@media(max-height:800px)]:hidden">
+              Filler
+            </p>
           </div>
 
           {onToggleComplete && activeReel ? (
-            <div className="flex flex-col items-center gap-1">
+            <div className="flex flex-col items-center gap-0.5">
               <button
                 type="button"
                 aria-label={isCompleted ? 'Undo done' : 'Mark done'}
@@ -732,11 +744,13 @@ export function ReelsFeed(props: ReelsFeedProps) {
               >
                 <Check aria-hidden="true" className="size-5" />
               </button>
-              <span className="text-[11px] text-zinc-400">{isCompleted ? 'Undo' : 'Done'}</span>
+              <span className="text-[11px] text-zinc-400 [@media(max-height:800px)]:hidden">
+                {isCompleted ? 'Undo' : 'Done'}
+              </span>
             </div>
           ) : null}
 
-          <div className="flex flex-col items-center gap-1">
+          <div className="flex flex-col items-center gap-0.5">
             <button
               type="button"
               aria-label={snapshot.isMuted ? 'Unmute' : 'Mute'}
@@ -746,7 +760,9 @@ export function ReelsFeed(props: ReelsFeedProps) {
             >
               {snapshot.isMuted ? <VolumeX aria-hidden="true" className="size-5" /> : <Volume2 aria-hidden="true" className="size-5" />}
             </button>
-            <span className="text-[11px] text-zinc-400">{snapshot.isMuted ? 'Muted' : 'Sound'}</span>
+            <span className="text-[11px] text-zinc-400 [@media(max-height:800px)]:hidden">
+              {snapshot.isMuted ? 'Muted' : 'Sound'}
+            </span>
           </div>
         </div>
 
@@ -780,7 +796,7 @@ export function ReelsFeed(props: ReelsFeedProps) {
       </div>
 
       {/* Sleek single-row horizontal Up Next / Previous strip below stage (never squishes the video!) */}
-      <aside aria-label="Reel rail" className="mx-auto flex w-full max-w-[980px] min-w-0 flex-col gap-2 pt-1">
+      <aside aria-label="Reel rail" className="mx-auto flex w-full max-w-[1220px] min-w-0 flex-col gap-2 pt-1">
         {previousIndices.length > 0 ? (
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">Previous</h3>

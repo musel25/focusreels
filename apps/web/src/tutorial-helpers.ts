@@ -3,7 +3,11 @@ import {
   createStudyPlan,
   filterReelsByWatchMode,
   generateReels,
+  generateReelsForDomain,
   parseYouTubeUrl,
+  replaceTutorialReels,
+  sanitizeSegmentConfig,
+  type ReelGenerator,
   type ReelSegment,
   type StepBookmark,
   type StudyPlanConfig,
@@ -120,11 +124,18 @@ export function buildImportedTutorial(
     metadata.chapters = apiMeta.chapters;
   }
 
+  const segmentConfig = sanitizeSegmentConfig({
+    strategy: input.strategy ?? 'auto',
+    targetSegmentSec: input.segmentSec,
+    overlapSec: input.overlapSec
+  });
+
   const reels = generateReels({
     videoId,
     durationSec,
-    targetSegmentSec: input.segmentSec,
-    overlapSec: input.overlapSec,
+    strategy: segmentConfig.strategy,
+    targetSegmentSec: segmentConfig.targetSegmentSec,
+    overlapSec: segmentConfig.overlapSec,
     chapters: metadata.chapters,
     cues
   });
@@ -144,8 +155,13 @@ export function buildImportedTutorial(
     metadata,
     reels,
     planConfig,
+    segmentConfig,
+    watchedRanges: [],
+    awardedRanges: [],
     completedReelIds: [],
     awardedReelIds: [],
+    transcriptStatus: cues.length > 0 ? 'available' : fetched ? 'unavailable' : 'unknown',
+    schemaVersion: 2,
     currentReelIndex: 0,
     currentTimeSec: 0,
     watchMode: 'full',
@@ -157,59 +173,52 @@ export function buildImportedTutorial(
   return { tutorial, cues };
 }
 
+/** Builds a domain-scoped reel generator for re-splitting a tutorial using its metadata and cached cues. */
+export function makeTutorialReelGenerator(
+  tutorial: TutorialRecord,
+  cues: TranscriptCue[]
+): ReelGenerator {
+  return (domain, config) =>
+    generateReelsForDomain(domain, {
+      videoId: tutorial.metadata.videoId,
+      strategy: config.strategy,
+      targetSegmentSec: config.targetSegmentSec,
+      overlapSec: config.overlapSec,
+      chapters: tutorial.metadata.chapters,
+      cues
+    });
+}
+
 /**
- * Keeps progress when a video is loaded again. Completions that match a reel ID in the
- * new segmentation, bookmarks, the XP award record, and the viewing settings are kept.
+ * Keeps progress when a video is loaded again using time-based `watchedRanges`
+ * so changing reel length on re-import preserves watched progress, exact position,
+ * bookmarks, XP ledger, and viewing settings.
  */
 export function carryOverProgress(previous: TutorialRecord | undefined, next: TutorialRecord): TutorialRecord {
   if (!previous) {
     return next;
   }
-  const reelIds = new Set(next.reels.map((reel) => reel.id));
-  return {
-    ...next,
-    completedReelIds: previous.completedReelIds.filter((id) => reelIds.has(id)),
-    awardedReelIds: previous.awardedReelIds ?? previous.completedReelIds,
-    bookmarks: previous.bookmarks,
-    watchMode: previous.watchMode,
-    reelEndBehavior: previous.reelEndBehavior,
-    createdAtIso: previous.createdAtIso,
-    currentReelIndex: clampIndex(previous.currentReelIndex, next.reels.length),
-    currentTimeSec: previous.currentTimeSec
-  };
+  return replaceTutorialReels(previous, next.reels, {
+    metadata: next.metadata,
+    planConfig: next.planConfig,
+    segmentConfig: next.segmentConfig,
+    transcriptStatus: next.transcriptStatus,
+    nowIso: next.updatedAtIso
+  });
 }
 
 /**
- * Replaces the reels with AI-segmented reels while preserving completion state
- * for any new reel that overlaps at least 50% with previously completed reels.
+ * Replaces the reels with AI-segmented reels while preserving watched progress
+ * via `watchedRanges`, exact resume timestamp, and remapped bookmarks.
  */
 export function withAiReels(tutorial: TutorialRecord, reels: ReelSegment[]): TutorialRecord {
-  const completedSet = new Set(tutorial.completedReelIds);
-  const completedSpans = tutorial.reels.filter((reel) => completedSet.has(reel.id));
-
-  const preservedIds = reels
-    .filter((candidate) => {
-      const length = candidate.endSec - candidate.startSec;
-      if (length <= 0) {
-        return false;
-      }
-      const overlap = completedSpans.reduce((sum, prev) => {
-        const start = Math.max(candidate.startSec, prev.startSec);
-        const end = Math.min(candidate.endSec, prev.endSec);
-        return sum + Math.max(0, end - start);
-      }, 0);
-      return overlap / length >= 0.5;
-    })
-    .map((reel) => reel.id);
-
-  return {
-    ...tutorial,
-    reels,
-    completedReelIds: preservedIds,
-    awardedReelIds: Array.from(new Set([...(tutorial.awardedReelIds ?? tutorial.completedReelIds), ...preservedIds])),
-    currentReelIndex: 0,
-    currentTimeSec: 0
-  };
+  return replaceTutorialReels(tutorial, reels, {
+    segmentConfig: {
+      strategy: 'topics',
+      targetSegmentSec: tutorial.segmentConfig?.targetSegmentSec ?? 120,
+      overlapSec: 0
+    }
+  });
 }
 
 export function messageOf(error: unknown, fallback: string): string {

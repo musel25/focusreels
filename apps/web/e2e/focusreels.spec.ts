@@ -645,7 +645,7 @@ test.describe('Journey 5: mobile viewport 390x844', () => {
 test.describe('Journey 6: desktop Shorts theater stage', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test('makes the video stage the centerpiece and embeds split-screen filler cleanly', async ({ page }) => {
+  test('makes the video stage the centerpiece and embeds zero-seam top filler directly above it', async ({ page }) => {
     await openApp(page);
     await loadDemo(page);
 
@@ -653,16 +653,74 @@ test.describe('Journey 6: desktop Shorts theater stage', () => {
     await expect(videoStage).toBeVisible();
     const box = await videoStage.boundingBox();
     expect(box).not.toBeNull();
-    expect(box!.width, 'video stage dominates desktop width').toBeGreaterThanOrEqual(700);
-    expect(box!.height, 'video stage has generous theater height').toBeGreaterThanOrEqual(380);
-    expect(box!.y + box!.height, 'video stage fits cleanly above the fold').toBeLessThanOrEqual(820);
+    expect(box!.width, 'video stage dominates desktop width').toBeGreaterThanOrEqual(900);
+    expect(box!.height, 'video stage has generous theater height').toBeGreaterThanOrEqual(500);
+    expect(box!.y + box!.height, 'video stage fits cleanly above the fold').toBeLessThanOrEqual(860);
 
-    // Toggle split-screen filler and confirm it embeds directly inside shorts-stage.
+    // Toggle split-screen filler and confirm it embeds directly ON TOP of video-stage with 0px gap.
     await reelsFeed(page).getByRole('button', { name: 'Filler', exact: true }).click();
     const shortsStage = page.getByTestId('shorts-stage');
-    await expect(shortsStage.getByRole('region', { name: 'Filler video' })).toBeVisible();
+    const fillerRegion = shortsStage.getByRole('region', { name: 'Filler video' });
+    await expect(fillerRegion).toBeVisible();
+    await expect(fillerRegion).toHaveAttribute('data-position', 'top');
+
+    const fillerBox = await fillerRegion.boundingBox();
+    const videoWithFillerBox = await videoStage.boundingBox();
     const stageBox = await shortsStage.boundingBox();
+    expect(fillerBox).not.toBeNull();
+    expect(videoWithFillerBox).not.toBeNull();
     expect(stageBox).not.toBeNull();
+    expect(fillerBox!.y, 'filler sits above the tutorial video').toBeLessThan(videoWithFillerBox!.y);
+    expect(
+      Math.abs(videoWithFillerBox!.y - (fillerBox!.y + fillerBox!.height)),
+      'zero seam between filler and tutorial video'
+    ).toBeLessThanOrEqual(1);
+    expect(videoWithFillerBox!.width, 'tutorial video stays wide even with filler on').toBeGreaterThanOrEqual(800);
     expect(stageBox!.y + stageBox!.height, 'split-screen stage fits comfortably in viewport').toBeLessThanOrEqual(900);
+  });
+});
+
+// -----------------------------------------------------------------------------
+// Journey 7: Re-splitting an existing tutorial & topic-based splitting
+// -----------------------------------------------------------------------------
+
+test.describe('Journey 7: re-split and topic-based segmentation', () => {
+  test('re-splits an imported tutorial after watching reels without losing progress, bookmarks, or XP', async ({
+    page
+  }) => {
+    await openApp(page);
+    await loadDemo(page);
+
+    // Complete 3 reels and save a bookmark on reel 2.
+    await reelsFeed(page).getByRole('button', { name: 'Complete & Next', exact: true }).click();
+    await reelsFeed(page).getByRole('button', { name: 'Bookmark', exact: true }).click();
+    await reelsFeed(page).getByRole('button', { name: 'Complete & Next', exact: true }).click();
+    await reelsFeed(page).getByRole('button', { name: 'Complete & Next', exact: true }).click();
+
+    await expect(progressPanel(page).getByText('30 XP', { exact: true })).toBeVisible();
+
+    // Open Re-split from the Watch utility bar.
+    await reelsFeed(page).getByRole('button', { name: 'Re-split', exact: true }).click();
+    const resplitForm = page.getByRole('form', { name: 'Reel split & topics' });
+    await expect(resplitForm).toBeVisible();
+
+    // Switch to Fixed length 2m (120s) and verify live preview + apply.
+    await resplitForm.getByText('Fixed length', { exact: true }).click();
+    await resplitForm.getByRole('button', { name: '2m', exact: true }).click();
+    await expect(resplitForm.getByText(/Preview: 15 → \d+ reels/)).toBeVisible();
+    await resplitForm.getByRole('button', { name: 'Apply new split' }).click();
+    await expect(resplitForm.getByText(/Progress and XP preserved/)).toBeVisible();
+
+    // Return to Watch: XP and bookmark are preserved and reel count changed.
+    await page.getByRole('tab', { name: 'Watch' }).click();
+    await expect(progressPanel(page).getByText('30 XP', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Bookmarks (1)' })).toBeVisible();
+    await expect(reelsFeed(page).getByText(/Reel \d+ of 8/)).toBeVisible();
+
+    // Switch to Topics (concepts) mode and verify it applies cleanly.
+    await reelsFeed(page).getByRole('button', { name: 'Re-split', exact: true }).click();
+    await resplitForm.getByText('Topics (concepts)', { exact: true }).click();
+    await resplitForm.getByRole('button', { name: 'Apply new split' }).click();
+    await expect(resplitForm.getByText(/Progress and XP preserved/)).toBeVisible();
   });
 });
