@@ -109,7 +109,7 @@ export function createDefaultSettings(): AppSettings {
       enabled: false,
       videoId: SUBWAY_SURFERS.videoId,
       presetName: SUBWAY_SURFERS.name,
-      position: 'bottom'
+      position: 'top'
     },
     ai: { provider: 'none' }
   };

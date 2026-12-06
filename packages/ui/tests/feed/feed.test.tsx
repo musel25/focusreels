@@ -633,14 +633,20 @@ describe('FillerVideoPanel', () => {
     expect(onChange).toHaveBeenCalledWith({ presetName: presetAt(2).name, videoId: presetAt(2).videoId });
   });
 
-  it('switches the position between bottom and side', () => {
-    const { onChange } = renderPanel({ enabled: true, position: 'bottom' });
+  it('switches the position between top, bottom and side with accurate aria-pressed state', () => {
+    const { onChange } = renderPanel({ enabled: true, position: 'top' });
+
+    expect(screen.getByRole('button', { name: 'Top' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Bottom' })).toHaveAttribute('aria-pressed', 'false');
 
     fireEvent.click(screen.getByRole('button', { name: 'Side' }));
     expect(onChange).toHaveBeenLastCalledWith({ position: 'side' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Bottom' }));
     expect(onChange).toHaveBeenLastCalledWith({ position: 'bottom' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Top' }));
+    expect(onChange).toHaveBeenLastCalledWith({ position: 'top' });
   });
 
   it('falls back to the first preset and shows a warning for an invalid video ID', () => {
@@ -670,6 +676,16 @@ describe('ReelsFeed filler integration', () => {
     expect(stage.querySelector('iframe')).not.toBeNull();
     expect(screen.getByRole('region', { name: 'Filler video' })).toHaveAttribute('data-position', 'side');
     expect(container.querySelectorAll('iframe')).toHaveLength(1);
+  });
+
+  it('renders the filler iframe directly inside shorts-stage with data-position="top" when top is enabled', () => {
+    renderFeed({ fillerPanel: { ...FILLER_OFF, enabled: true, position: 'top' } });
+
+    const stage = screen.getByTestId('shorts-stage');
+    const filler = screen.getByRole('region', { name: 'Filler video' });
+    expect(stage.contains(filler)).toBe(true);
+    expect(filler).toHaveAttribute('data-position', 'top');
+    expect(stage.querySelectorAll('iframe')).toHaveLength(1);
   });
 
   it('renders the filler iframe below the player when position is bottom and enabled', () => {

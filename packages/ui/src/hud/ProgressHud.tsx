@@ -94,11 +94,11 @@ export function ProgressHud({
   return (
     <section
       aria-label="Study progress"
-      className="w-full rounded-2xl border border-white/10 bg-zinc-900/75 px-3.5 py-2.5 text-zinc-100 backdrop-blur"
+      className="w-full rounded-xl border border-white/10 bg-zinc-900/75 px-3 py-1.5 text-zinc-100 backdrop-blur"
     >
-      <div className="grid grid-cols-1 gap-2.5 md:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)_minmax(0,1.15fr)_auto] md:items-center md:gap-4">
+      <div className="grid grid-cols-1 gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,1.15fr)_auto] md:items-center md:gap-3">
         <div className="min-w-0 space-y-1">
-          <div className="flex items-baseline justify-between gap-2 text-xs">
+          <div className="flex items-baseline justify-between gap-2 text-[11px]">
             <span className="font-semibold text-zinc-100">{`Reel ${reelNumber} / ${total}`}</span>
             <span className="tabular-nums text-zinc-400">
               {`${formatTimestamp(elapsed)} / ${formatTimestamp(duration)}`}
@@ -113,8 +113,21 @@ export function ProgressHud({
         </div>
 
         <div className="min-w-0 space-y-1">
-          <div className="flex items-baseline justify-between gap-2 text-xs">
-            <span className="font-semibold text-zinc-100">Today</span>
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <span className="flex items-center gap-1.5">
+              <span className="font-semibold text-zinc-100">Today</span>
+              <span className="flex gap-0.5" aria-hidden="true">
+                {Array.from({ length: setSize }, (_, index) => (
+                  <span
+                    key={index}
+                    className={`h-1.5 w-1.5 rounded-full ${index < doneInSet ? 'bg-emerald-400' : 'bg-zinc-700'}`}
+                  />
+                ))}
+              </span>
+              <span className="text-[10px] font-medium text-zinc-400">
+                {`${remainingInSet} left in set`}
+              </span>
+            </span>
             <span className="tabular-nums text-zinc-300">
               {`${todayDone} / ${todayTarget} reels today`}
             </span>
@@ -125,26 +138,17 @@ export function ProgressHud({
             valueText={`${todayDone} of ${todayTarget} reels today`}
             fillClassName="bg-emerald-400"
           />
-          <div className="flex items-center justify-between gap-2 pt-0.5">
-            <span className="flex gap-1" aria-hidden="true">
-              {Array.from({ length: setSize }, (_, index) => (
-                <span
-                  key={index}
-                  className={`h-1.5 w-1.5 rounded-full ${index < doneInSet ? 'bg-emerald-400' : 'bg-zinc-700'}`}
-                />
-              ))}
-            </span>
-            <span className="text-[11px] font-medium text-zinc-400">
-              {`${remainingInSet} left in set`}
-            </span>
-          </div>
         </div>
 
         <div className="min-w-0 space-y-1">
-          <div className="flex items-baseline justify-between gap-2 text-xs">
-            <span className="font-semibold text-zinc-100">Tutorial</span>
-            <span className="tabular-nums text-zinc-300">
-              {`${tutorialDone} / ${total} reels`}
+          <div className="flex items-baseline justify-between gap-2 text-[11px]">
+            <span className="flex items-baseline gap-1.5">
+              <span className="font-semibold text-zinc-100">Tutorial</span>
+              <span className="tabular-nums text-zinc-400">{`${tutorialPercent}%`}</span>
+            </span>
+            <span className="flex items-baseline gap-1.5 tabular-nums text-zinc-300">
+              <span>{`${tutorialDone} / ${total} reels`}</span>
+              <span className="text-zinc-400">{`${remainingMinutes} min left`}</span>
             </span>
           </div>
           <Meter
@@ -153,17 +157,13 @@ export function ProgressHud({
             valueText={`${tutorialPercent}% complete`}
             fillClassName="bg-violet-400"
           />
-          <div className="flex justify-between text-[11px] text-zinc-400">
-            <span>{`${tutorialPercent}%`}</span>
-            <span>{`${remainingMinutes} min left`}</span>
-          </div>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5 md:flex-col md:items-end">
-          <span className="rounded-full bg-amber-400/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          <span className="rounded-full bg-amber-400/15 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
             {`${streakDays}-day streak`}
           </span>
-          <span className="rounded-full bg-emerald-400/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+          <span className="rounded-full bg-emerald-400/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
             {`${xp} XP`}
           </span>
         </div>
