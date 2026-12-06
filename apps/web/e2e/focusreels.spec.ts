@@ -392,9 +392,12 @@ test.describe('Journey 2: bookmarks and reload persistence', () => {
     await drawer.getByRole('button', { name: 'Save Step', exact: true }).click();
     await expect(drawer.getByRole('heading', { name: 'Saved steps (1)', exact: true })).toBeVisible();
 
-    // Move forward, then jump back to the saved step.
+    // Close the slide-over dialog with Escape, move forward, then reopen and jump back.
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: 'Saved bookmarks' })).toHaveCount(0);
     await completeWithKey(page);
     await expect(progressPanel(page).getByText(`Reel 4 / ${DEMO_REEL_COUNT}`, { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Bookmarks (1)', exact: true }).click();
     await drawer.getByRole('button', { name: new RegExp(`^Jump to ${DEMO_THIRD_REEL_TITLE} at`) }).click();
     await expect(progressPanel(page).getByText(`Reel 3 / ${DEMO_REEL_COUNT}`, { exact: true })).toBeVisible();
   });

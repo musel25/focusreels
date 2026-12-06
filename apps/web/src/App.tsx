@@ -198,7 +198,7 @@ export function App(props: AppProps = {}) {
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [bookmarksOpen]);
 
-  function selectView(nextView: ViewTab): void {
+  function selectView(nextView: 'watch' | 'plan' | 'library'): void {
     setView(nextView);
     if (nextView !== 'watch') {
       setBookmarksOpen(false);
