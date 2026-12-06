@@ -29,11 +29,13 @@ const RELEVANCE_TAGS: readonly RelevanceTag[] = ['core', 'example', 'filler'];
 
 const TOPIC_SEGMENTS_SCHEMA: Record<string, unknown> = {
   type: 'object',
+  additionalProperties: false,
   properties: {
     segments: {
       type: 'array',
       items: {
         type: 'object',
+        additionalProperties: false,
         properties: {
           fromCue: { type: 'integer' },
           toCue: { type: 'integer' },
@@ -265,7 +267,10 @@ function buildSegmentPrompt(
 }
 
 function stripThinkBlocks(text: string): string {
-  return text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  return text
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<think>[\s\S]*$/gi, '')
+    .trim();
 }
 
 function stripCodeFence(text: string): string {
@@ -487,6 +492,7 @@ async function analyzeTranscript(
       if (draft) chunkDrafts.push(draft);
     }
     if (chunkDrafts.length > 0) {
+      chunkDrafts.sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec);
       const lastDraft = chunkDrafts[chunkDrafts.length - 1]!;
       const lastCue = chunk[chunk.length - 1];
       const chunkEnd = lastCue ? Math.min(maxEndSec, lastCue.startSec + lastCue.durationSec) : lastDraft.endSec;
@@ -587,6 +593,11 @@ export function createApp(deps: AppDependencies = {}) {
   });
 
   app.post('/api/analyze', async (c) => {
+    const contentType = c.req.header('content-type') ?? '';
+    if (!contentType.toLowerCase().includes('application/json')) {
+      return c.json({ error: 'Content-Type must be application/json.' }, 415);
+    }
+
     const contentLength = Number(c.req.header('content-length') ?? '0');
     if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
       return c.json({ error: 'Request body exceeds maximum allowed size.' }, 413);

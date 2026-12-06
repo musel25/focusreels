@@ -198,6 +198,40 @@ describe('resplitTutorial and XP farming protection', () => {
     expect(updated.completedReelIds).toEqual([firstId, secondId]);
   });
 
+  it('absorbs short gaps under 10s between frozen reels in keep-completed mode', () => {
+    const tutorial = makeTutorial(125, 60);
+    tutorial.reels = [
+      { ...tutorial.reels[0]!, id: 'r1', startSec: 0, endSec: 60 },
+      { ...tutorial.reels[1]!, id: 'r2', startSec: 60, endSec: 63 },
+      { ...tutorial.reels[1]!, id: 'r3', index: 2, startSec: 63, endSec: 125 }
+    ];
+    let state = upsertTutorial(createInitialState(), tutorial);
+    state = markReelCompleted(state, 'vid12345678', 'r1', '2026-01-01').state;
+    state = markReelCompleted(state, 'vid12345678', 'r3', '2026-01-01').state;
+
+    const outcome = resplitTutorial(
+      state,
+      'vid12345678',
+      {
+        mode: 'keep-completed',
+        segmentConfig: { strategy: 'fixed', targetSegmentSec: 60, overlapSec: 0 }
+      },
+      (domain, config) =>
+        generateReelsForDomain(domain, {
+          videoId: 'vid12345678',
+          strategy: config.strategy,
+          targetSegmentSec: config.targetSegmentSec,
+          overlapSec: config.overlapSec
+        }),
+      '2026-01-02T00:00:00.000Z'
+    );
+
+    const updated = outcome.state.tutorials['vid12345678']!;
+    expect(updated.reels).toHaveLength(2);
+    expect(updated.reels[0]!.endSec).toBe(63);
+    expect(updated.reels[1]!.startSec).toBe(63);
+  });
+
   it('clears progress on resetProgress while keeping awardedRanges and bookmarks', () => {
     let state = upsertTutorial(createInitialState(), makeTutorial(240, 60));
     const videoId = 'vid12345678';

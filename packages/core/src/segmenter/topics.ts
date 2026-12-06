@@ -64,7 +64,7 @@ const SENTENCE_END_PATTERN = /[.?!]["'”’)\]]*$/;
 function tokenize(text: string): string[] {
   return text
     .toLowerCase()
-    .replace(/[^a-z0-9'\s-]/g, ' ')
+    .replace(/[^\p{L}\p{N}'\s-]/gu, ' ')
     .split(/\s+/)
     .map((word) => word.replace(/^['-]+|['-]+$/g, ''))
     .filter((word) => word.length >= 3 && !STOPWORDS.has(word) && !/^\d+$/.test(word));
@@ -160,18 +160,50 @@ function normalizeChapters(chapters: readonly YouTubeChapter[], durationSec: num
   return spans;
 }
 
-/** Computes a topic-shift score for each cue index inside a span. */
+/** Computes a topic-shift score for each cue index inside a span in O(n) via sliding windows. */
 function scoreCueBoundaries(cues: readonly CueSpan[]): number[] {
   const n = cues.length;
   if (n <= 1) return cues.map(() => 0);
 
-  // Compute raw TextTiling similarity at every internal cue start.
+  const tokensByCue = cues.map((cue) => tokenize(cue.text));
+  const leftCounts = new Map<string, number>();
+  const rightCounts = new Map<string, number>();
+
+  const addTokens = (map: Map<string, number>, tokens: readonly string[]) => {
+    for (const token of tokens) {
+      map.set(token, (map.get(token) ?? 0) + 1);
+    }
+  };
+  const removeTokens = (map: Map<string, number>, tokens: readonly string[]) => {
+    for (const token of tokens) {
+      const next = (map.get(token) ?? 0) - 1;
+      if (next <= 0) map.delete(token);
+      else map.set(token, next);
+    }
+  };
+
   const similarities: number[] = new Array<number>(n).fill(1);
+  let leftStart = 0;
+  let rightEnd = 0;
+
   for (let i = 1; i < n; i += 1) {
     const t = cues[i]!.startSec;
-    const leftCues = cues.filter((c) => c.startSec >= t - COHESION_WINDOW_SEC && c.startSec < t);
-    const rightCues = cues.filter((c) => c.startSec >= t && c.startSec <= t + COHESION_WINDOW_SEC);
-    similarities[i] = cosineSimilarity(buildTermFreq(leftCues), buildTermFreq(rightCues));
+    addTokens(leftCounts, tokensByCue[i - 1]!);
+    while (leftStart < i && cues[leftStart]!.startSec < t - COHESION_WINDOW_SEC) {
+      removeTokens(leftCounts, tokensByCue[leftStart]!);
+      leftStart += 1;
+    }
+    if (rightEnd < i) {
+      rightCounts.clear();
+      rightEnd = i;
+    } else if (i > 1) {
+      removeTokens(rightCounts, tokensByCue[i - 1]!);
+    }
+    while (rightEnd < n && cues[rightEnd]!.startSec <= t + COHESION_WINDOW_SEC) {
+      addTokens(rightCounts, tokensByCue[rightEnd]!);
+      rightEnd += 1;
+    }
+    similarities[i] = cosineSimilarity(leftCounts, rightCounts);
   }
 
   // Convert similarity valleys to depth scores normalized to [0, 1].

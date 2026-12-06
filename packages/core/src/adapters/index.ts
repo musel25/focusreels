@@ -150,10 +150,15 @@ export async function saveTranscriptCache(
   videoId: string,
   cues: TranscriptCue[],
   fetchedAtIso: string = new Date().toISOString()
-): Promise<void> {
-  if (!videoId) return;
+): Promise<boolean> {
+  if (!videoId) return false;
   const payload: TranscriptCache = { videoId, fetchedAtIso, cues };
-  await adapter.setItem(transcriptCacheKey(videoId), JSON.stringify(payload));
+  try {
+    await adapter.setItem(transcriptCacheKey(videoId), JSON.stringify(payload));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function loadTranscriptCache(

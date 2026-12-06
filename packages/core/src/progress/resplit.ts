@@ -204,10 +204,20 @@ function buildResplitReels(
 
       for (const gap of gaps) {
         const length = gap.endSec - gap.startSec;
-        if (length < MIN_RESPLIT_GAP_SEC && generated.length > 0) {
-          const prev = generated[generated.length - 1]!;
-          if (Math.abs(prev.endSec - gap.startSec) <= 1) {
-            prev.endSec = gap.endSec;
+        if (length < MIN_RESPLIT_GAP_SEC) {
+          // Absorb tiny gaps into an adjacent frozen or generated reel so no tiny stub reel is created.
+          const adjacentBefore = [...frozen, ...generated].find(
+            (reel) => Math.abs(reel.endSec - gap.startSec) <= 1
+          );
+          if (adjacentBefore) {
+            adjacentBefore.endSec = Math.max(adjacentBefore.endSec, gap.endSec);
+            continue;
+          }
+          const adjacentAfter = [...frozen, ...generated].find(
+            (reel) => Math.abs(reel.startSec - gap.endSec) <= 1
+          );
+          if (adjacentAfter) {
+            adjacentAfter.startSec = Math.min(adjacentAfter.startSec, gap.startSec);
             continue;
           }
         }
@@ -338,11 +348,15 @@ export function previewResplit(
 
   const normalized = normalizeTutorialRecord(existing);
   const resetProgress = Boolean(request.resetProgress);
-  const watchedRanges = resetProgress ? [] : (normalized.watchedRanges ?? []);
   const effectiveMode: ResplitMode = resetProgress ? 'resplit-all' : request.mode;
-  const config = sanitizeSegmentConfig(request.segmentConfig);
-
-  const { frozenCount } = buildResplitReels(normalized, watchedRanges, effectiveMode, config, generate);
+  const completedSet = new Set(normalized.completedReelIds);
+  const watchedRanges = resetProgress ? [] : (normalized.watchedRanges ?? []);
+  const frozenCount =
+    effectiveMode === 'keep-completed'
+      ? normalized.reels.filter(
+          (reel) => completedSet.has(reel.id) || isReelComplete(watchedRanges, reel)
+        ).length
+      : 0;
   const outcome = resplitTutorial(state, videoId, request, generate, nowIso);
   const after = outcome.state.tutorials[videoId]!;
 

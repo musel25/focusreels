@@ -46,14 +46,28 @@ function isLoopbackHost(hostname: string): boolean {
 }
 
 function isPrivateOrLinkLocalHost(hostname: string): boolean {
-  const lower = hostname.toLowerCase();
+  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (lower === '0.0.0.0' || lower.endsWith('.local') || lower.endsWith('.internal')) {
+    return true;
+  }
+  // IPv6 ULA (fc00::/7), link-local (fe80::/10), unspecified (::), IPv4-mapped (::ffff:)
+  if (
+    lower === '::' ||
+    lower.startsWith('fc') ||
+    lower.startsWith('fd') ||
+    lower.startsWith('fe8') ||
+    lower.startsWith('fe9') ||
+    lower.startsWith('fea') ||
+    lower.startsWith('feb') ||
+    lower.startsWith('::ffff:')
+  ) {
     return true;
   }
   const parts = lower.split('.').map(Number);
   if (parts.length === 4 && parts.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)) {
     const [a = -1, b = -1] = parts;
     if (a === 10 || a === 0) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
     if (a === 169 && b === 254) return true;
     if (a === 192 && b === 168) return true;
     if (a === 172 && b >= 16 && b <= 31) return true;
@@ -186,6 +200,7 @@ async function postJson(
       method: 'POST',
       headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify(body),
+      redirect: 'error',
       signal: AbortSignal.timeout(timeoutMs)
     });
   } catch (error) {
@@ -199,7 +214,11 @@ async function postJson(
     throw new Error(`${label} request failed with HTTP ${response.status}.`);
   }
 
-  return (await response.json()) as unknown;
+  try {
+    return (await response.json()) as unknown;
+  } catch {
+    throw new Error(`${label} returned invalid JSON.`);
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

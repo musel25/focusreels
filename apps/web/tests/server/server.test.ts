@@ -477,8 +477,28 @@ describe('POST /api/analyze', () => {
     expect(((await res.json()) as AnalyzeBody).reels).toHaveLength(2);
     expect(calls[0]?.url).toBe('https://llm.example.test/v1/chat/completions');
     expect(headerOf(calls[0]?.init, 'authorization')).toBe('Bearer sk-test');
-    const sentBody = JSON.parse(String(calls[0]?.init?.body)) as { model: string };
+    const sentBody = JSON.parse(String(calls[0]?.init?.body)) as {
+      model: string;
+      response_format?: { json_schema?: { strict?: boolean; schema?: { additionalProperties?: boolean; properties?: { segments?: { items?: { additionalProperties?: boolean } } } } } };
+    };
     expect(sentBody.model).toBe('my-model');
+    expect(sentBody.response_format?.json_schema?.strict).toBe(true);
+    expect(sentBody.response_format?.json_schema?.schema?.additionalProperties).toBe(false);
+    expect(sentBody.response_format?.json_schema?.schema?.properties?.segments?.items?.additionalProperties).toBe(false);
+  });
+
+  it('returns 415 when /api/analyze does not use application/json Content-Type', async () => {
+    const { fetchImpl, calls } = createMockFetch(() => geminiReply(AI_SEGMENTS));
+    const app = createApp({ fetchImpl });
+
+    const res = await app.request('/api/analyze', {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain' },
+      body: JSON.stringify(analyzeBody())
+    });
+
+    expect(res.status).toBe(415);
+    expect(calls).toHaveLength(0);
   });
 
   it('calls Ollama generate and strips a JSON code fence from the reply', async () => {
