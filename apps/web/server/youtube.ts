@@ -10,8 +10,22 @@ const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
 
 const REQUEST_HEADERS: Record<string, string> = {
   'accept-language': 'en-US,en;q=0.9',
-  'user-agent': 'Mozilla/5.0 (compatible; FocusReels/0.1)'
+  'user-agent':
+    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 };
+
+const INNERTUBE_CLIENTS = [
+  {
+    clientName: 'IOS',
+    clientVersion: '20.10.4',
+    userAgent: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3 like Mac OS X)'
+  },
+  {
+    clientName: 'ANDROID',
+    clientVersion: '20.10.38',
+    userAgent: 'com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip'
+  }
+] as const;
 
 const NAMED_ENTITIES = new Map<string, string>([
   ['amp', '&'],
@@ -112,7 +126,7 @@ export function parseChaptersFromDescription(
   });
 }
 
-function decodeEntities(value: string): string {
+function decodeEntitiesOnce(value: string): string {
   return value.replace(/&(#[xX][0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (match, body: string) => {
     let codePoint: number;
     if (body[0] === '#') {
@@ -128,11 +142,26 @@ function decodeEntities(value: string): string {
   });
 }
 
+function decodeEntities(value: string): string {
+  const first = decodeEntitiesOnce(value);
+  return first.includes('&') ? decodeEntitiesOnce(first) : first;
+}
+
 const TEXT_ELEMENT = /<text\b([^>]*)>([\s\S]*?)<\/text>/g;
+const PARAGRAPH_ELEMENT = /<p\b([^>]*)>([\s\S]*?)<\/p>/g;
 const XML_ATTRIBUTE = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 
+function parseXmlAttributes(raw: string): Record<string, string> {
+  const attributes: Record<string, string> = {};
+  for (const attr of raw.matchAll(XML_ATTRIBUTE)) {
+    attributes[attr[1] ?? ''] = attr[2] ?? attr[3] ?? '';
+  }
+  return attributes;
+}
+
 /**
- * Parses YouTube timedtext XML (`<text start="..." dur="...">...</text>`).
+ * Parses YouTube timedtext XML in either classic `<text start="..." dur="...">`
+ * (seconds) or format-3 `<p t="..." d="...">` (milliseconds) form.
  * Inline tags are removed, entities are decoded, and whitespace (including
  * newlines) is collapsed to single spaces.
  */
@@ -140,10 +169,7 @@ export function parseCaptionXml(xml: string): TranscriptCue[] {
   const cues: TranscriptCue[] = [];
 
   for (const match of xml.matchAll(TEXT_ELEMENT)) {
-    const attributes: Record<string, string> = {};
-    for (const attr of (match[1] ?? '').matchAll(XML_ATTRIBUTE)) {
-      attributes[attr[1] ?? ''] = attr[2] ?? attr[3] ?? '';
-    }
+    const attributes = parseXmlAttributes(match[1] ?? '');
 
     const startSec = Number(attributes.start);
     if (!Number.isFinite(startSec)) continue;
@@ -157,6 +183,27 @@ export function parseCaptionXml(xml: string): TranscriptCue[] {
     cues.push({
       startSec,
       durationSec: Number.isFinite(durationSec) ? durationSec : 0,
+      text
+    });
+  }
+
+  if (cues.length > 0) return cues;
+
+  for (const match of xml.matchAll(PARAGRAPH_ELEMENT)) {
+    const attributes = parseXmlAttributes(match[1] ?? '');
+
+    const startMs = Number(attributes.t);
+    if (!Number.isFinite(startMs)) continue;
+
+    const durationMs = Number(attributes.d ?? 0);
+    const text = decodeEntities((match[2] ?? '').replace(/<[^>]+>/g, ''))
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!text) continue;
+
+    cues.push({
+      startSec: startMs / 1000,
+      durationSec: Number.isFinite(durationMs) ? durationMs / 1000 : 0,
       text
     });
   }
@@ -288,11 +335,20 @@ function isTrustedYouTubeCaptionUrl(rawUrl: string): boolean {
   }
 }
 
+function extractInnertubeApiKey(html: string): string | null {
+  const match = /"INNERTUBE_API_KEY":"([^"]+)"/.exec(html);
+  return match?.[1] ?? null;
+}
+
 /** Returns the response text, or null when the request fails. Never throws. */
-async function fetchText(fetchImpl: typeof fetch, url: string): Promise<string | null> {
+async function fetchText(
+  fetchImpl: typeof fetch,
+  url: string,
+  headers: Record<string, string> = REQUEST_HEADERS
+): Promise<string | null> {
   try {
     const response = await fetchImpl(url, {
-      headers: REQUEST_HEADERS,
+      headers,
       signal: AbortSignal.timeout(YOUTUBE_TIMEOUT_MS)
     });
     if (!response.ok) return null;
@@ -302,12 +358,66 @@ async function fetchText(fetchImpl: typeof fetch, url: string): Promise<string |
   }
 }
 
-async function fetchCaptionCues(fetchImpl: typeof fetch, tracks: CaptionTrack[]): Promise<TranscriptCue[]> {
+async function fetchCaptionCues(
+  fetchImpl: typeof fetch,
+  tracks: CaptionTrack[],
+  headers: Record<string, string> = REQUEST_HEADERS
+): Promise<TranscriptCue[]> {
   const track = pickCaptionTrack(tracks);
   if (!track || !isTrustedYouTubeCaptionUrl(track.baseUrl)) return [];
 
-  const xml = await fetchText(fetchImpl, track.baseUrl);
+  const xml = await fetchText(fetchImpl, track.baseUrl, headers);
   return xml ? parseCaptionXml(xml) : [];
+}
+
+/**
+ * Fallback caption fetch via YouTube Innertube player API (`IOS`, then `ANDROID`).
+ * Web timedtext URLs from the watch page often return an empty 200 body.
+ */
+async function fetchInnertubeCaptionCues(
+  fetchImpl: typeof fetch,
+  videoId: string,
+  apiKey: string
+): Promise<TranscriptCue[]> {
+  for (const client of INNERTUBE_CLIENTS) {
+    try {
+      const response = await fetchImpl(
+        `https://www.youtube.com/youtubei/v1/player?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'accept-language': 'en-US,en;q=0.9',
+            'user-agent': client.userAgent
+          },
+          body: JSON.stringify({
+            context: {
+              client: {
+                clientName: client.clientName,
+                clientVersion: client.clientVersion,
+                hl: 'en',
+                gl: 'US'
+              }
+            },
+            videoId
+          }),
+          signal: AbortSignal.timeout(YOUTUBE_TIMEOUT_MS)
+        }
+      );
+      if (!response.ok) continue;
+
+      const playerResponse = (await response.json()) as unknown;
+      const tracks = readCaptionTracks(playerResponse);
+      const cues = await fetchCaptionCues(fetchImpl, tracks, {
+        'accept-language': 'en-US,en;q=0.9',
+        'user-agent': client.userAgent
+      });
+      if (cues.length > 0) return cues;
+    } catch {
+      // Try next Innertube client.
+    }
+  }
+  return [];
 }
 
 async function fetchOEmbedMetadata(
@@ -378,8 +488,15 @@ export async function fetchYouTubeVideoData(
   };
 
   let cues: TranscriptCue[] = [];
+  const watchTracks = readCaptionTracks(playerResponse);
   try {
-    cues = await fetchCaptionCues(fetchImpl, readCaptionTracks(playerResponse));
+    cues = await fetchCaptionCues(fetchImpl, watchTracks);
+    if (cues.length === 0 && watchTracks.length > 0 && watchHtml) {
+      const apiKey = extractInnertubeApiKey(watchHtml);
+      if (apiKey) {
+        cues = await fetchInnertubeCaptionCues(fetchImpl, videoId, apiKey);
+      }
+    }
   } catch {
     cues = [];
   }

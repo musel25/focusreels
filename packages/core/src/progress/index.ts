@@ -6,6 +6,18 @@ import type {
   StepBookmark,
   TutorialRecord
 } from '../types.js';
+import {
+  addWatchedRange,
+  awardedRangesOfTutorial,
+  COMPLETION_THRESHOLD,
+  computeRangeCoverage,
+  rangeOfReel,
+  removeWatchedRange,
+  watchedRangesOfTutorial
+} from './ranges.js';
+
+export * from './ranges.js';
+export * from './resplit.js';
 
 // ---------------------------------------------------------------------------
 // Filler presets and XP rules
@@ -245,13 +257,29 @@ export function markReelCompleted(
   }
 
   const completedReelIds = [...tutorial.completedReelIds, reelId];
-  const priorAwarded = tutorial.awardedReelIds ?? tutorial.completedReelIds;
-  const alreadyAwarded = priorAwarded.includes(reelId);
-  const awardedReelIds = alreadyAwarded ? priorAwarded : [...priorAwarded, reelId];
+  const reelSpan = rangeOfReel(reel);
+  const watchedRanges = addWatchedRange(watchedRangesOfTutorial(tutorial), reelSpan);
+  const priorAwardedIds = tutorial.awardedReelIds ?? tutorial.completedReelIds;
+  const priorAwardedRanges = awardedRangesOfTutorial(tutorial);
+  const alreadyAwardedById = priorAwardedIds.includes(reelId);
+  const freshFraction = 1 - computeRangeCoverage(priorAwardedRanges, reelSpan);
+  const alreadyAwardedByRange =
+    reelSpan.endSec > reelSpan.startSec && freshFraction < COMPLETION_THRESHOLD;
+  const alreadyAwarded = alreadyAwardedById || alreadyAwardedByRange;
+  const awardedReelIds = alreadyAwardedById ? priorAwardedIds : [...priorAwardedIds, reelId];
+  const awardedRanges = alreadyAwarded
+    ? priorAwardedRanges
+    : addWatchedRange(priorAwardedRanges, reelSpan);
 
   if (alreadyAwarded) {
     return {
-      state: replaceTutorial(state, videoId, { ...tutorial, completedReelIds, awardedReelIds }),
+      state: replaceTutorial(state, videoId, {
+        ...tutorial,
+        completedReelIds,
+        awardedReelIds,
+        watchedRanges,
+        awardedRanges
+      }),
       xpEarned: 0,
       newlyCompleted: true,
       setCompleted: false,
@@ -280,7 +308,13 @@ export function markReelCompleted(
   };
 
   const nextState: AppState = {
-    ...replaceTutorial(state, videoId, { ...tutorial, completedReelIds, awardedReelIds }),
+    ...replaceTutorial(state, videoId, {
+      ...tutorial,
+      completedReelIds,
+      awardedReelIds,
+      watchedRanges,
+      awardedRanges
+    }),
     activityLog: { ...state.activityLog, [todayIso]: activity },
     xp: state.xp + xpEarned
   };
@@ -304,9 +338,17 @@ export function unmarkReelCompleted(state: AppState, videoId: string, reelId: st
     return state;
   }
   const awardedReelIds = tutorial.awardedReelIds ?? [...tutorial.completedReelIds];
+  const awardedRanges = awardedRangesOfTutorial(tutorial);
+  const reel = tutorial.reels.find((candidate) => candidate.id === reelId);
+  const watchedRanges = reel
+    ? removeWatchedRange(watchedRangesOfTutorial(tutorial), rangeOfReel(reel))
+    : watchedRangesOfTutorial(tutorial);
+
   return replaceTutorial(state, videoId, {
     ...tutorial,
     awardedReelIds,
+    awardedRanges,
+    watchedRanges,
     completedReelIds: tutorial.completedReelIds.filter((id) => id !== reelId)
   });
 }
@@ -377,7 +419,7 @@ export function removeStepBookmark(state: AppState, videoId: string, bookmarkId:
 export function updateTutorialSettings(
   state: AppState,
   videoId: string,
-  patch: Partial<Pick<TutorialRecord, 'watchMode' | 'reelEndBehavior' | 'planConfig' | 'reels'>>
+  patch: Partial<Pick<TutorialRecord, 'watchMode' | 'reelEndBehavior' | 'planConfig' | 'reels' | 'segmentConfig'>>
 ): AppState {
   const tutorial = getTutorial(state, videoId);
   if (!tutorial) {

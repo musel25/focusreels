@@ -50,9 +50,12 @@ export function generateTranscriptAlignedReels(options: TranscriptReelOptions): 
     return [];
   }
 
-  const maxSec = Math.max(1, numberOr(options.maxSegmentSec, DEFAULT_MAX_SEC));
+  const requestedTarget = numberOr(options.targetSegmentSec, DEFAULT_TARGET_SEC);
+  const defaultMax =
+    requestedTarget > DEFAULT_MAX_SEC ? Math.round(requestedTarget * 1.35) : DEFAULT_MAX_SEC;
+  const maxSec = Math.max(1, numberOr(options.maxSegmentSec, defaultMax));
   const minSec = Math.min(Math.max(1, numberOr(options.minSegmentSec, DEFAULT_MIN_SEC)), maxSec);
-  const targetSec = clamp(numberOr(options.targetSegmentSec, DEFAULT_TARGET_SEC), minSec, maxSec);
+  const targetSec = clamp(requestedTarget, minSec, maxSec);
   const overlap = resolveOverlap(overlapSec, targetSec);
 
   const cues = normalizeCues(options.cues, durationSec);

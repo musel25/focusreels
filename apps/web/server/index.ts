@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import { Hono } from 'hono';
-import type {
-  AIProviderConfig,
-  RelevanceTag,
-  ReelSegment,
-  TranscriptCue
+import {
+  generateTopicReels,
+  type AIProviderConfig,
+  type RelevanceTag,
+  type ReelSegment,
+  type TranscriptCue
 } from '@focusreels/core';
 import { AIConfigError, callAIProvider, resolveAIProviderConfig } from './ai-proxy';
 import { extractVideoId, fetchYouTubeVideoData, type YouTubeVideoData } from './youtube';
@@ -17,13 +18,37 @@ export interface AppDependencies {
 const DEFAULT_CACHE_TTL_MS = 30 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 500;
 const MAX_CHUNK_SEC = 600;
-const DEFAULT_TARGET_SEGMENT_SEC = 60;
+const MAX_CHUNK_CHARS = 10_000;
+const DEFAULT_TARGET_SEGMENT_SEC = 120;
 const MAX_BODY_BYTES = 1_000_000;
 const MAX_CUES = 5_000;
 const MAX_CHUNKS = 20;
 const MAX_TITLE_CHARS = 300;
 const PROVIDERS = ['none', 'gemini', 'openai-compatible', 'ollama'] as const;
 const RELEVANCE_TAGS: readonly RelevanceTag[] = ['core', 'example', 'filler'];
+
+const TOPIC_SEGMENTS_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    segments: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          fromCue: { type: 'integer' },
+          toCue: { type: 'integer' },
+          title: { type: 'string' },
+          summary: { type: 'string' },
+          relevance: { type: 'string', enum: ['core', 'example', 'filler'] }
+        },
+        required: ['fromCue', 'toCue', 'title', 'summary', 'relevance']
+      }
+    }
+  },
+  required: ['segments']
+};
 
 interface CacheEntry<T> {
   value: T;
@@ -172,24 +197,33 @@ function parseAnalyzeRequest(body: unknown): ParseResult<AnalyzeRequest> {
 }
 
 /**
- * Groups cues into chunks. A chunk ends before a cue whose end would pass
- * `maxChunkSec` after the chunk start. A single cue longer than the limit
- * still forms its own chunk.
+ * Groups cues into chunks bounded by both `maxChunkSec` and `maxChunkChars`.
+ * A single cue longer than either limit still forms its own chunk.
  */
-export function chunkCues(cues: TranscriptCue[], maxChunkSec = MAX_CHUNK_SEC): TranscriptCue[][] {
+export function chunkCues(
+  cues: TranscriptCue[],
+  maxChunkSec = MAX_CHUNK_SEC,
+  maxChunkChars = MAX_CHUNK_CHARS
+): TranscriptCue[][] {
   const sorted = [...cues].sort((a, b) => a.startSec - b.startSec);
   const chunks: TranscriptCue[][] = [];
   let current: TranscriptCue[] = [];
   let chunkStart = 0;
+  let chunkChars = 0;
 
   for (const cue of sorted) {
     const cueEnd = cue.startSec + cue.durationSec;
-    if (current.length > 0 && cueEnd - chunkStart > maxChunkSec) {
+    const cueChars = cue.text.length + 18;
+    const exceedsDuration = cueEnd - chunkStart > maxChunkSec;
+    const exceedsChars = chunkChars + cueChars > maxChunkChars;
+    if (current.length > 0 && (exceedsDuration || exceedsChars)) {
       chunks.push(current);
       current = [];
+      chunkChars = 0;
     }
     if (current.length === 0) chunkStart = cue.startSec;
     current.push(cue);
+    chunkChars += cueChars;
   }
 
   if (current.length > 0) chunks.push(current);
@@ -202,36 +236,111 @@ function formatTimestamp(seconds: number): string {
 
 function buildSegmentPrompt(
   chunk: TranscriptCue[],
-  request: Pick<AnalyzeRequest, 'videoTitle' | 'targetSegmentSec'>
+  request: Pick<AnalyzeRequest, 'videoTitle' | 'targetSegmentSec'>,
+  previousTitle?: string
 ): string {
-  const windowStart = chunk[0]?.startSec ?? 0;
-  const last = chunk[chunk.length - 1];
-  const windowEnd = last ? last.startSec + last.durationSec : windowStart;
+  const lastIndex = Math.max(0, chunk.length - 1);
   const transcript = chunk
-    .map((cue) => `[${formatTimestamp(cue.startSec)}] ${cue.text}`)
+    .map((cue, index) => `[#${index} ${formatTimestamp(cue.startSec)}s] ${cue.text}`)
     .join('\n');
 
-  return [
-    'You split a tutorial transcript into short, non-overlapping study reels.',
+  const lines = [
+    'You split a tutorial transcript into consecutive, variable-length learning topics.',
     `Video title: ${request.videoTitle ?? 'unknown'}`,
-    `Target reel length: about ${request.targetSegmentSec} seconds.`,
-    `Use only times between ${formatTimestamp(windowStart)} and ${formatTimestamp(windowEnd)} seconds.`,
-    'Return ONLY a JSON array. Each item must be an object with:',
-    '- "startSec": number, start time in seconds',
-    '- "endSec": number, end time in seconds, greater than startSec',
-    '- "title": short string',
-    '- "summary": one short sentence',
-    '- "relevance": one of "core", "example", "filler"',
-    'Mark small talk, greetings, sponsor messages and repeated remarks as "filler".',
-    '',
-    'Transcript (format: [seconds] text):',
-    transcript
-  ].join('\n');
+    `Preferred pace: roughly ${request.targetSegmentSec} seconds per topic, but NEVER cut in the middle of an explanation. Let each topic run from 30s to 240s as needed to finish one complete concept or understanding.`,
+    `Cues are numbered 0 through ${lastIndex}.`,
+    'Rules:',
+    `1. Segments must be contiguous and non-overlapping: first starts at fromCue=0, each next starts at previous toCue+1, last ends at toCue=${lastIndex}.`,
+    '2. Each segment covers one distinct topic, concept, or step.',
+    '3. "title": short topic name (max 6 words).',
+    '4. "summary": one clear sentence stating what the learner understands after watching this topic.',
+    '5. "relevance": "core" (essential concept/step), "example" (worked demo/illustration), or "filler" (greetings, sponsors, small talk, repeated remarks).',
+    'Return ONLY a JSON object with shape: {"segments":[{"fromCue":0,"toCue":10,"title":"...","summary":"...","relevance":"core"}]}'
+  ];
+
+  if (previousTitle) {
+    lines.push(`Previous topic ended on: "${previousTitle}"`);
+  }
+
+  lines.push('', 'Transcript:', transcript);
+  return lines.join('\n');
+}
+
+function stripThinkBlocks(text: string): string {
+  return text
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<think>[\s\S]*$/gi, '')
+    .trim();
 }
 
 function stripCodeFence(text: string): string {
-  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(text.trim());
-  return fenced?.[1]?.trim() ?? text.trim();
+  const cleaned = stripThinkBlocks(text);
+  const fenced = /```(?:json)?\s*([\s\S]*?)\s*```/i.exec(cleaned);
+  return fenced?.[1]?.trim() ?? cleaned;
+}
+
+/** Extracts the first balanced `{...}` or `[...]` JSON slice starting from `openChar`. */
+function extractBalancedJson(text: string, openChar: '{' | '['): string | null {
+  const closeChar = openChar === '{' ? '}' : ']';
+  const start = text.indexOf(openChar);
+  if (start === -1) return null;
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text.charAt(i);
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === openChar) depth += 1;
+    else if (ch === closeChar) {
+      depth -= 1;
+      if (depth === 0) return text.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
+/** Salvages complete JSON objects from a truncated array payload. */
+function salvageTruncatedArray(text: string): unknown[] | null {
+  const start = text.indexOf('[');
+  if (start === -1) return null;
+  const items: unknown[] = [];
+  let inString = false;
+  let escaped = false;
+  let objDepth = 0;
+  let objStart = -1;
+
+  for (let i = start + 1; i < text.length; i += 1) {
+    const ch = text.charAt(i);
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '{') {
+      if (objDepth === 0) objStart = i;
+      objDepth += 1;
+    } else if (ch === '}') {
+      objDepth -= 1;
+      if (objDepth === 0 && objStart !== -1) {
+        try {
+          items.push(JSON.parse(text.slice(objStart, i + 1)) as unknown);
+        } catch {
+          // Skip malformed object.
+        }
+        objStart = -1;
+      }
+    }
+  }
+  return items.length > 0 ? items : null;
 }
 
 /** Thrown when the AI reply cannot be read as a JSON array. */
@@ -242,29 +351,42 @@ export class AIResponseError extends Error {
   }
 }
 
-/** Reads a JSON array from an AI reply. Accepts bare arrays, code fences, or an object holding an array. */
+/** Reads a JSON array from an AI reply. Strips `<think>` blocks, fences, or prose, and salvages truncated arrays. */
 export function parseSegmentArray(raw: string): unknown[] {
   const text = stripCodeFence(raw);
 
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text) as unknown;
-  } catch {
-    const start = text.indexOf('[');
-    const end = text.lastIndexOf(']');
-    if (start === -1 || end <= start) {
-      throw new AIResponseError('AI response did not contain a JSON array.');
-    }
+  const tryParse = (candidate: string | null): unknown => {
+    if (!candidate) return undefined;
     try {
-      parsed = JSON.parse(text.slice(start, end + 1)) as unknown;
+      return JSON.parse(candidate) as unknown;
     } catch {
-      throw new AIResponseError('AI response contained invalid JSON.');
+      return undefined;
     }
+  };
+
+  let parsed = tryParse(text);
+  if (parsed === undefined) {
+    const objFirst = text.indexOf('{');
+    const arrFirst = text.indexOf('[');
+    const order: Array<'{' | '['> =
+      objFirst !== -1 && (arrFirst === -1 || objFirst < arrFirst) ? ['{', '['] : ['[', '{'];
+    for (const opener of order) {
+      parsed = tryParse(extractBalancedJson(text, opener));
+      if (parsed !== undefined) break;
+    }
+  }
+
+  if (parsed === undefined) {
+    const salvaged = salvageTruncatedArray(text);
+    if (salvaged) return salvaged;
+    throw new AIResponseError('AI response did not contain a JSON array.');
   }
 
   if (Array.isArray(parsed)) return parsed;
   if (isRecord(parsed)) {
-    const nested = Object.values(parsed).find((value) => Array.isArray(value));
+    const nested = Array.isArray(parsed.segments)
+      ? parsed.segments
+      : Object.values(parsed).find((value) => Array.isArray(value));
     if (Array.isArray(nested)) return nested;
   }
   throw new AIResponseError('AI response did not contain a JSON array.');
@@ -278,14 +400,41 @@ interface SegmentDraft {
   relevance: RelevanceTag;
 }
 
-/** Validates one AI segment. Returns null when the item cannot be used. */
-function normalizeSegment(item: unknown, maxEndSec: number): SegmentDraft | null {
+/** Validates one AI segment (either cue-indexed `fromCue/toCue` or `startSec/endSec`). */
+function normalizeSegment(
+  item: unknown,
+  chunk: TranscriptCue[],
+  maxEndSec: number
+): SegmentDraft | null {
   if (!isRecord(item)) return null;
-  if (!isFiniteNumber(item.startSec) || !isFiniteNumber(item.endSec)) return null;
   if (typeof item.title !== 'string' || item.title.trim() === '') return null;
 
-  const startSec = Math.max(0, item.startSec);
-  const endSec = Math.min(item.endSec, maxEndSec);
+  let rawStart: number | undefined;
+  let rawEnd: number | undefined;
+
+  if (
+    isFiniteNumber(item.fromCue) &&
+    isFiniteNumber(item.toCue) &&
+    chunk.length > 0
+  ) {
+    const fromIdx = Math.min(chunk.length - 1, Math.max(0, Math.round(item.fromCue)));
+    const toIdx = Math.min(chunk.length - 1, Math.max(fromIdx, Math.round(item.toCue)));
+    const firstCue = chunk[fromIdx]!;
+    const lastCue = chunk[toIdx]!;
+    const nextCue = chunk[toIdx + 1];
+    rawStart = firstCue.startSec;
+    rawEnd = nextCue
+      ? Math.max(lastCue.startSec + lastCue.durationSec, nextCue.startSec)
+      : lastCue.startSec + Math.max(1, lastCue.durationSec);
+  } else if (isFiniteNumber(item.startSec) && isFiniteNumber(item.endSec)) {
+    rawStart = item.startSec;
+    rawEnd = item.endSec;
+  } else {
+    return null;
+  }
+
+  const startSec = Math.max(0, rawStart);
+  const endSec = Math.min(rawEnd, maxEndSec);
   if (endSec <= startSec) return null;
 
   const relevance = RELEVANCE_TAGS.find((tag) => tag === item.relevance) ?? 'example';
@@ -300,6 +449,26 @@ function normalizeSegment(item: unknown, maxEndSec: number): SegmentDraft | null
   };
 }
 
+/** Repairs overlapping boundaries between consecutive drafts while preserving order. */
+function repairDraftSeams(drafts: SegmentDraft[]): SegmentDraft[] {
+  const sorted = [...drafts].sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec);
+  const repaired: SegmentDraft[] = [];
+
+  for (const draft of sorted) {
+    const prev = repaired[repaired.length - 1];
+    if (!prev) {
+      repaired.push({ ...draft });
+      continue;
+    }
+    const startSec = Math.max(draft.startSec, prev.endSec);
+    if (draft.endSec <= startSec) {
+      continue;
+    }
+    repaired.push({ ...draft, startSec });
+  }
+  return repaired;
+}
+
 async function analyzeTranscript(
   request: AnalyzeRequest,
   fetchImpl: typeof fetch
@@ -310,19 +479,52 @@ async function analyzeTranscript(
   );
   const chunks = chunkCues(request.cues);
   const drafts: SegmentDraft[] = [];
+  let previousTitle: string | undefined;
 
   for (const chunk of chunks) {
-    const prompt = buildSegmentPrompt(chunk, request);
-    const raw = await callAIProvider(prompt, request.aiConfig, fetchImpl);
+    const prompt = buildSegmentPrompt(chunk, request, previousTitle);
+    const raw = await callAIProvider(prompt, request.aiConfig, fetchImpl, {
+      responseSchema: TOPIC_SEGMENTS_SCHEMA
+    });
+    const chunkDrafts: SegmentDraft[] = [];
     for (const item of parseSegmentArray(raw)) {
-      const draft = normalizeSegment(item, maxEndSec);
-      if (draft) drafts.push(draft);
+      const draft = normalizeSegment(item, chunk, maxEndSec);
+      if (draft) chunkDrafts.push(draft);
+    }
+    if (chunkDrafts.length > 0) {
+      chunkDrafts.sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec);
+      const lastDraft = chunkDrafts[chunkDrafts.length - 1]!;
+      const lastCue = chunk[chunk.length - 1];
+      const chunkEnd = lastCue ? Math.min(maxEndSec, lastCue.startSec + lastCue.durationSec) : lastDraft.endSec;
+      if (chunkEnd - lastDraft.endSec >= 30) {
+        const tailStart = lastDraft.endSec;
+        const tailCues = chunk
+          .filter((cue) => cue.startSec >= tailStart)
+          .map((cue) => ({ ...cue, startSec: Math.max(0, cue.startSec - tailStart) }));
+        const tailReels = generateTopicReels({
+          videoId: request.videoId,
+          durationSec: chunkEnd - tailStart,
+          cues: tailCues,
+          targetSegmentSec: request.targetSegmentSec
+        });
+        for (const reel of tailReels) {
+          chunkDrafts.push({
+            startSec: tailStart + reel.startSec,
+            endSec: Math.min(maxEndSec, tailStart + reel.endSec),
+            title: reel.title,
+            summary: reel.summary,
+            relevance: reel.relevance
+          });
+        }
+      }
+      previousTitle = chunkDrafts[chunkDrafts.length - 1]!.title;
+      drafts.push(...chunkDrafts);
     }
   }
 
-  drafts.sort((a, b) => a.startSec - b.startSec);
+  const repaired = repairDraftSeams(drafts);
 
-  return drafts.map((draft, index) => ({
+  return repaired.map((draft, index) => ({
     id: `${request.videoId}-${index}`,
     videoId: request.videoId,
     index,
@@ -391,6 +593,11 @@ export function createApp(deps: AppDependencies = {}) {
   });
 
   app.post('/api/analyze', async (c) => {
+    const contentType = c.req.header('content-type') ?? '';
+    if (!contentType.toLowerCase().includes('application/json')) {
+      return c.json({ error: 'Content-Type must be application/json.' }, 415);
+    }
+
     const contentLength = Number(c.req.header('content-length') ?? '0');
     if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
       return c.json({ error: 'Request body exceeds maximum allowed size.' }, 413);
