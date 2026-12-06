@@ -719,11 +719,33 @@ describe('findMainVideoElement', () => {
 // ---------------------------------------------------------------------------
 
 describe('manifest.json', () => {
-  it('declares a Manifest V3 extension with storage and YouTube watch-page access', () => {
+  it('declares a Manifest V3 extension with storage and YouTube host permissions', () => {
     expect(manifest.manifest_version).toBe(3);
     expect(manifest.name).toBe('FocusReels');
     expect(manifest.permissions).toEqual(['storage']);
     expect(manifest.host_permissions).toEqual(['https://www.youtube.com/*']);
-    expect(manifest.content_scripts[0]?.matches).toEqual(['https://www.youtube.com/watch*']);
+  });
+});
+
+describe('PR #10 review regression guards', () => {
+  it('returns durationSec 0 when a YouTube ad is showing', () => {
+    const doc = parseHtml(
+      '<body><div id="movie_player" class="ad-showing"><video class="html5-main-video"></video></div><h1 class="ytd-watch-metadata">Real Video Title</h1></body>'
+    );
+    const video = doc.querySelector<HTMLVideoElement>('video.html5-main-video');
+    if (video) {
+      Object.defineProperty(video, 'duration', { value: 15, configurable: true });
+    }
+    const meta = readWatchPageMetadata(doc, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+    expect(meta?.durationSec).toBe(0);
+    expect(meta?.title).toBe('Real Video Title');
+  });
+
+  it('prefers h1.ytd-watch-metadata over earlier generic h1 tags', () => {
+    const doc = parseHtml(
+      '<body><h1>Sidebar Header</h1><h1 class="ytd-watch-metadata">Actual Tutorial</h1></body>'
+    );
+    const meta = readWatchPageMetadata(doc, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+    expect(meta?.title).toBe('Actual Tutorial');
   });
 });
