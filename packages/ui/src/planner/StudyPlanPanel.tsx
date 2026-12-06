@@ -1,5 +1,6 @@
 import { useId, useState, type FormEvent } from 'react';
 import {
+  filterReelsByWatchMode,
   getMicroSets,
   replanFromToday,
   summarizeRelevanceBreakdown,
@@ -88,8 +89,10 @@ export function StudyPlanPanel({
   );
   const [adjustError, setAdjustError] = useState<string | null>(null);
 
+  const visibleReels = filterReelsByWatchMode(tutorial.reels, tutorial.watchMode);
+
   function reelIndexOf(reelId: string): number {
-    return tutorial.reels.findIndex((reel) => reel.id === reelId);
+    return visibleReels.findIndex((reel) => reel.id === reelId);
   }
 
   function chooseAdjustMode(mode: PlanMode) {

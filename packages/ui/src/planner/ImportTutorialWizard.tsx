@@ -188,6 +188,9 @@ export function ImportTutorialWizard({
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isLoading) {
+      return;
+    }
     setSubmitAttempted(true);
     if (!parsed) {
       return;

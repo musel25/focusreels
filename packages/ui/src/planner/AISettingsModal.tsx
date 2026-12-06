@@ -62,6 +62,8 @@ function AISettingsDialog({ settings, onSave, onClose }: DialogProps) {
   const [apiKey, setApiKey] = useState(settings.ai.apiKey ?? '');
   const [fillerRate, setFillerRate] = useState<number>(settings.fillerPlaybackRate);
   const [soundOn, setSoundOn] = useState(settings.soundEnabled);
+  const [urlError, setUrlError] = useState<string | null>(null);
+  const baseUrlErrorId = `${baseId}-base-url-error`;
 
   // Move focus into the dialog on open, and return it to the opener on close.
   useEffect(() => {
@@ -76,6 +78,22 @@ function AISettingsDialog({ settings, onSave, onClose }: DialogProps) {
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape') {
         onClose();
+        return;
+      }
+      if (event.key === 'Tab' && dialogRef.current) {
+        const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        );
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (!first || !last) return;
+        if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     }
     document.addEventListener('keydown', handleKeyDown);
@@ -87,12 +105,26 @@ function AISettingsDialog({ settings, onSave, onClose }: DialogProps) {
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const trimmedUrl = baseUrl.trim();
+    if (showBaseUrl && trimmedUrl !== '') {
+      try {
+        const parsed = new URL(trimmedUrl);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          setUrlError('Base URL must start with http:// or https://.');
+          return;
+        }
+      } catch {
+        setUrlError('Enter a valid URL (for example, http://localhost:11434).');
+        return;
+      }
+    }
+    setUrlError(null);
     onSave({
       fillerPlaybackRate: fillerRate,
       soundEnabled: soundOn,
       ai: {
         provider,
-        baseUrl: baseUrl.trim(),
+        baseUrl: trimmedUrl,
         model: model.trim(),
         apiKey: apiKey.trim()
       }
@@ -151,9 +183,19 @@ function AISettingsDialog({ settings, onSave, onClose }: DialogProps) {
                 autoComplete="off"
                 placeholder={BASE_URL_PLACEHOLDERS[provider]}
                 value={baseUrl}
-                onChange={(event) => setBaseUrl(event.target.value)}
+                aria-invalid={urlError ? 'true' : undefined}
+                aria-describedby={urlError ? baseUrlErrorId : undefined}
+                onChange={(event) => {
+                  setBaseUrl(event.target.value);
+                  setUrlError(null);
+                }}
                 className={inputClass}
               />
+              {urlError ? (
+                <p id={baseUrlErrorId} role="alert" className="mt-1 text-xs text-red-400">
+                  {urlError}
+                </p>
+              ) : null}
             </div>
           ) : null}
 
