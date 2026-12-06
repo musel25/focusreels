@@ -161,7 +161,6 @@ export function App(props: AppProps = {}) {
   useEffect(() => {
     let cancelled = false;
     loadAppState(storage)
-      .catch(() => createInitialState())
       .then((loaded) => {
         if (cancelled) {
           return;
@@ -169,6 +168,9 @@ export function App(props: AppProps = {}) {
         stateRef.current = loaded;
         setState(loaded);
         setHydrated(true);
+      })
+      .catch(() => {
+        // Leave hydrated false so an empty initial state never overwrites persisted progress.
       });
     return () => {
       cancelled = true;
@@ -313,7 +315,12 @@ export function App(props: AppProps = {}) {
     if (!reel) {
       return;
     }
-    commit(updatePlaybackPosition(current, active.metadata.videoId, fullIndex, reel.startSec));
+    const visible = visibleReelsOf(active.reels, active.watchMode);
+    const isHiddenInMode = !visible.some((candidate) => candidate.id === reel.id);
+    const baseState = isHiddenInMode
+      ? updateTutorialSettings(current, active.metadata.videoId, { watchMode: 'full' })
+      : current;
+    commit(updatePlaybackPosition(baseState, active.metadata.videoId, fullIndex, reel.startSec));
   }
 
   function deleteBookmark(bookmarkId: string): void {
@@ -642,9 +649,11 @@ export function App(props: AppProps = {}) {
             {VIEW_TABS.map((item) => (
               <button
                 key={item.value}
+                id={`tab-${item.value}`}
                 type="button"
                 role="tab"
                 aria-selected={view === item.value}
+                aria-controls="panel-main"
                 onClick={() => setView(item.value)}
                 className={`min-h-11 flex-1 border-b-2 px-4 text-sm font-medium sm:flex-none ${
                   view === item.value
@@ -660,14 +669,16 @@ export function App(props: AppProps = {}) {
       </header>
 
       <main className="mx-auto max-w-6xl px-4 py-6">
-        {view === 'watch' ? renderWatch() : null}
-        {view === 'plan' ? (
-          <div className="space-y-6">
-            {renderPlan()}
-            <ActivityHeatmap activityLog={state.activityLog} todayIso={todayIso} days={28} />
-          </div>
-        ) : null}
-        {view === 'library' ? renderLibrary() : null}
+        <div role="tabpanel" id="panel-main" aria-labelledby={`tab-${view}`}>
+          {view === 'watch' ? renderWatch() : null}
+          {view === 'plan' ? (
+            <div className="space-y-6">
+              {renderPlan()}
+              <ActivityHeatmap activityLog={state.activityLog} todayIso={todayIso} days={28} />
+            </div>
+          ) : null}
+          {view === 'library' ? renderLibrary() : null}
+        </div>
       </main>
 
       {celebration ? (

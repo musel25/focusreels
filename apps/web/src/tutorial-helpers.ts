@@ -179,12 +179,34 @@ export function carryOverProgress(previous: TutorialRecord | undefined, next: Tu
   };
 }
 
-/** Replaces the reels with AI-segmented reels. Old reel IDs no longer exist, so completions reset. */
+/**
+ * Replaces the reels with AI-segmented reels while preserving completion state
+ * for any new reel that overlaps at least 50% with previously completed reels.
+ */
 export function withAiReels(tutorial: TutorialRecord, reels: ReelSegment[]): TutorialRecord {
+  const completedSet = new Set(tutorial.completedReelIds);
+  const completedSpans = tutorial.reels.filter((reel) => completedSet.has(reel.id));
+
+  const preservedIds = reels
+    .filter((candidate) => {
+      const length = candidate.endSec - candidate.startSec;
+      if (length <= 0) {
+        return false;
+      }
+      const overlap = completedSpans.reduce((sum, prev) => {
+        const start = Math.max(candidate.startSec, prev.startSec);
+        const end = Math.min(candidate.endSec, prev.endSec);
+        return sum + Math.max(0, end - start);
+      }, 0);
+      return overlap / length >= 0.5;
+    })
+    .map((reel) => reel.id);
+
   return {
     ...tutorial,
     reels,
-    completedReelIds: [],
+    completedReelIds: preservedIds,
+    awardedReelIds: Array.from(new Set([...(tutorial.awardedReelIds ?? tutorial.completedReelIds), ...preservedIds])),
     currentReelIndex: 0,
     currentTimeSec: 0
   };
