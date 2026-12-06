@@ -1,3 +1,4 @@
+/* global self, caches, URL, fetch, Response */
 // FocusReels service worker.
 // - Static assets (/assets/*, scripts, styles, images, fonts): cache-first.
 // - Page navigations: network-first, with the cached app shell as fallback.
