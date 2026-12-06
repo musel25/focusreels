@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="FocusReels">
+  <rect width="512" height="512" rx="112" fill="#09090b"/>
+  <rect x="150" y="96" width="212" height="320" rx="36" fill="none" stroke="#34d399" stroke-width="24"/>
+  <path d="M226 186 L226 326 L338 256 Z" fill="#34d399"/>
+  <rect x="200" y="416" width="112" height="16" rx="8" fill="#34d399" opacity="0.5"/>
+</svg>
