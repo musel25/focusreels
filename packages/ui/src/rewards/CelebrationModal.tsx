@@ -45,10 +45,13 @@ export function CelebrationModal({
   const bodyId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
 
-  // The kind the user closed. A new kind or a null kind shows the modal again.
+  const [prevKind, setPrevKind] = useState<CelebrationKind | null>(kind);
   const [closedKind, setClosedKind] = useState<CelebrationKind | null>(null);
-  if (kind === null && closedKind !== null) {
-    setClosedKind(null);
+  if (kind !== prevKind) {
+    setPrevKind(kind);
+    if (closedKind !== null) {
+      setClosedKind(null);
+    }
   }
   const open = kind !== null && closedKind !== kind;
 
@@ -71,6 +74,22 @@ export function CelebrationModal({
       if (event.key === 'Escape') {
         setClosedKind(kind);
         onDismiss();
+        return;
+      }
+      if (event.key === 'Tab' && dialogRef.current) {
+        const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        );
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (!first || !last) return;
+        if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     }
     document.addEventListener('keydown', handleKeyDown);

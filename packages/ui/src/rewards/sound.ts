@@ -57,6 +57,27 @@ function getContext(): AudioContext | null {
   return context;
 }
 
+function scheduleTones(context: AudioContext, tones: Tone[]): void {
+  const now = context.currentTime;
+  for (const tone of tones) {
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    const start = now + tone.startSec;
+    const end = start + tone.durationSec;
+
+    oscillator.type = 'triangle';
+    oscillator.frequency.setValueAtTime(tone.frequencyHz, start);
+    gain.gain.setValueAtTime(SILENT_GAIN, start);
+    gain.gain.exponentialRampToValueAtTime(PEAK_GAIN, start + ATTACK_SEC);
+    gain.gain.exponentialRampToValueAtTime(SILENT_GAIN, end);
+
+    oscillator.connect(gain);
+    gain.connect(context.destination);
+    oscillator.start(start);
+    oscillator.stop(end + 0.02);
+  }
+}
+
 /**
  * Plays a short synthesized chime. Does nothing when `enabled` is false or when
  * Web Audio is unavailable. Never throws.
@@ -72,27 +93,19 @@ export function playChime(kind: ChimeKind, enabled: boolean): void {
       return;
     }
     if (context.state === 'suspended') {
-      void context.resume().catch(() => undefined);
+      void context.resume().then(
+        () => {
+          try {
+            scheduleTones(context, tones);
+          } catch {
+            // Ignore playback scheduling errors after resume.
+          }
+        },
+        () => undefined
+      );
+      return;
     }
-
-    const now = context.currentTime;
-    for (const tone of tones) {
-      const oscillator = context.createOscillator();
-      const gain = context.createGain();
-      const start = now + tone.startSec;
-      const end = start + tone.durationSec;
-
-      oscillator.type = 'triangle';
-      oscillator.frequency.setValueAtTime(tone.frequencyHz, start);
-      gain.gain.setValueAtTime(SILENT_GAIN, start);
-      gain.gain.exponentialRampToValueAtTime(PEAK_GAIN, start + ATTACK_SEC);
-      gain.gain.exponentialRampToValueAtTime(SILENT_GAIN, end);
-
-      oscillator.connect(gain);
-      gain.connect(context.destination);
-      oscillator.start(start);
-      oscillator.stop(end + 0.02);
-    }
+    scheduleTones(context, tones);
   } catch {
     // Sound is optional. Blocked or unsupported playback must not break the app.
   }
