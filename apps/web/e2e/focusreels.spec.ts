@@ -675,7 +675,8 @@ test.describe('Journey 6: desktop Shorts theater stage', () => {
     await expect(fillerRegion).toBeVisible();
     await expect(fillerRegion).toHaveAttribute('data-position', 'top');
 
-    // Verify filler speed stepper right on the filler overlay bar.
+    // Hover the filler video to reveal its quiet overlay controls, then verify the speed stepper.
+    await fillerRegion.hover();
     await fillerRegion.getByRole('button', { name: 'Faster filler' }).click();
     await expect(fillerRegion.getByRole('button', { name: 'Reset filler speed' })).toHaveText('1.25x');
 

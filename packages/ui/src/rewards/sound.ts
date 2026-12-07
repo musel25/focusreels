@@ -36,6 +36,9 @@ type AudioContextConstructor = new () => AudioContext;
 interface CachedContext {
   Constructor: AudioContextConstructor;
   context: AudioContext;
+  outputNode: AudioNode;
+  resumeInFlight: boolean;
+  pendingKind: ChimeKind | null;
 }
 
 let cachedContext: CachedContext | null = null;
@@ -47,34 +50,40 @@ function resolveAudioContext(): AudioContextConstructor | null {
   return scope.AudioContext ?? scope.webkitAudioContext ?? null;
 }
 
-/** Reuses one context per constructor. Browsers limit how many contexts a page may open. */
-function getContext(): AudioContext | null {
+function buildOutputNode(context: AudioContext): AudioNode {
+  if (typeof context.createBiquadFilter !== 'function') {
+    return context.destination;
+  }
+  const filter = context.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.setValueAtTime(LOWPASS_HZ, context.currentTime);
+  filter.Q.setValueAtTime(LOWPASS_Q, context.currentTime);
+  filter.connect(context.destination);
+  return filter;
+}
+
+/** Reuses one context and shared low-pass filter per constructor. */
+function getCachedContext(): CachedContext | null {
   const Constructor = resolveAudioContext();
   if (!Constructor) {
     return null;
   }
   if (cachedContext?.Constructor === Constructor && cachedContext.context.state !== 'closed') {
-    return cachedContext.context;
+    return cachedContext;
   }
   const context = new Constructor();
-  cachedContext = { Constructor, context };
-  return context;
+  cachedContext = {
+    Constructor,
+    context,
+    outputNode: buildOutputNode(context),
+    resumeInFlight: false,
+    pendingKind: null
+  };
+  return cachedContext;
 }
 
-function scheduleTones(context: AudioContext, tones: Tone[]): void {
+function scheduleTones(context: AudioContext, outputNode: AudioNode, tones: Tone[]): void {
   const now = context.currentTime;
-  const outputNode: AudioNode =
-    typeof context.createBiquadFilter === 'function'
-      ? (() => {
-          const filter = context.createBiquadFilter();
-          filter.type = 'lowpass';
-          filter.frequency.setValueAtTime(LOWPASS_HZ, now);
-          filter.Q.setValueAtTime(LOWPASS_Q, now);
-          filter.connect(context.destination);
-          return filter;
-        })()
-      : context.destination;
-
   for (const tone of tones) {
     const oscillator = context.createOscillator();
     const gain = context.createGain();
@@ -108,25 +117,42 @@ export function playChime(kind: ChimeKind, enabled: boolean): void {
     return;
   }
   try {
-    const context = getContext();
+    const entry = getCachedContext();
     const tones = CHIME_TONES[kind];
-    if (!context || !tones) {
+    if (!entry || !tones) {
       return;
     }
-    if (context.state === 'suspended') {
-      void context.resume().then(
+    if (entry.context.state === 'suspended') {
+      entry.pendingKind = kind;
+      if (entry.resumeInFlight) {
+        return;
+      }
+      entry.resumeInFlight = true;
+      void entry.context.resume().then(
         () => {
+          entry.resumeInFlight = false;
+          const queued = entry.pendingKind;
+          entry.pendingKind = null;
+          if (!queued) {
+            return;
+          }
           try {
-            scheduleTones(context, tones);
+            const queuedTones = CHIME_TONES[queued];
+            if (queuedTones) {
+              scheduleTones(entry.context, entry.outputNode, queuedTones);
+            }
           } catch {
             // Ignore playback scheduling errors after resume.
           }
         },
-        () => undefined
+        () => {
+          entry.resumeInFlight = false;
+          entry.pendingKind = null;
+        }
       );
       return;
     }
-    scheduleTones(context, tones);
+    scheduleTones(entry.context, entry.outputNode, tones);
   } catch {
     // Sound is optional. Blocked or unsupported playback must not break the app.
   }

@@ -165,7 +165,7 @@ export function FillerVideoPanel({ settings, onChange, compact = false }: Filler
               : 'top-0 bg-gradient-to-b from-canvas/85 via-canvas/40 to-transparent'
           }`}
         >
-          <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
+          <div className="pointer-events-none flex flex-wrap items-center gap-1.5 group-hover/filler:pointer-events-auto group-focus-within/filler:pointer-events-auto pointer-coarse:pointer-events-auto">
             <select
               aria-label="Filler preset"
               value={preset?.videoId ?? ''}
@@ -215,7 +215,7 @@ export function FillerVideoPanel({ settings, onChange, compact = false }: Filler
           <button
             type="button"
             onClick={() => onChange({ enabled: false })}
-            className={`pointer-events-auto ${PILL_BASE} ${PILL_IDLE}`}
+            className={`pointer-events-none group-hover/filler:pointer-events-auto group-focus-within/filler:pointer-events-auto pointer-coarse:pointer-events-auto ${PILL_BASE} ${PILL_IDLE}`}
           >
             Hide filler
           </button>

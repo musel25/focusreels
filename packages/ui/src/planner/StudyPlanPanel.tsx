@@ -152,7 +152,14 @@ export function StudyPlanPanel({
 
   useEffect(() => {
     if (focusResplitOnMount && resplitRef.current) {
-      resplitRef.current.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      resplitRef.current.scrollIntoView?.({
+        behavior: prefersReduced ? 'auto' : 'smooth',
+        block: 'start'
+      });
       const firstInput = resplitRef.current.querySelector<HTMLElement>('input, button');
       firstInput?.focus();
       onResplitFocused?.();

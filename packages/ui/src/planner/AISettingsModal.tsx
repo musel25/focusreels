@@ -243,7 +243,7 @@ function AISettingsDialog({ settings, onSave, onClose }: DialogProps) {
                   onChange={(event) => setSoundOn(event.target.checked)}
                   className="peer sr-only"
                 />
-                <span className="relative h-5 w-9 rounded-full border border-line-strong bg-sunken transition-colors duration-150 peer-checked:border-accent/60 peer-checked:bg-accent-soft peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus after:absolute after:left-0.5 after:top-0.5 after:size-3.5 after:rounded-full after:bg-fg-2 after:transition-transform after:duration-150 peer-checked:after:translate-x-4 peer-checked:after:bg-accent-text" />
+                <span className="relative h-5 w-9 rounded-full border border-line-strong bg-sunken transition-colors duration-150 peer-checked:border-accent/60 peer-checked:bg-accent-soft peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus after:absolute after:left-0.5 after:top-0.5 after:size-3.5 after:rounded-full after:bg-fg-2 after:transition-transform after:duration-150 motion-reduce:after:transition-none peer-checked:after:translate-x-4 peer-checked:after:bg-accent-text" />
               </label>
             </div>
           </div>

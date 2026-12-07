@@ -1,7 +1,15 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { X } from 'lucide-react';
 import { formatTimestamp, type ReelSegment, type StepBookmark } from '@focusreels/core';
-import { BTN_GHOST, BTN_PRIMARY, FIELD_LABEL, SCRIM, TACTILE_PRESS } from '../primitives/controls.js';
+import {
+  BTN_DANGER,
+  BTN_GHOST,
+  BTN_PRIMARY,
+  BTN_SECONDARY,
+  FIELD_LABEL,
+  SCRIM,
+  TACTILE_PRESS
+} from '../primitives/controls.js';
 import { useDialog } from '../primitives/useDialog.js';
 
 export interface BookmarksDrawerProps {
@@ -26,7 +34,7 @@ function sortByTime(bookmarks: StepBookmark[]): StepBookmark[] {
   );
 }
 
-/** Saves, lists, jumps to, and deletes step bookmarks. */
+/** Saves, lists, jumps to, and deletes step bookmarks with inline delete confirmation. */
 export function BookmarksDrawer({
   bookmarks,
   activeReel = null,
@@ -43,12 +51,22 @@ export function BookmarksDrawer({
   const [note, setNote] = useState(defaultNote);
   const [noteReelId, setNoteReelId] = useState(activeReelId);
   const [justSaved, setJustSaved] = useState(false);
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelDeleteRef = useRef<HTMLButtonElement | null>(null);
+  const deleteTriggerRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const listHeadingRef = useRef<HTMLHeadingElement | null>(null);
 
   if (activeReelId !== noteReelId) {
     setNoteReelId(activeReelId);
     setNote(defaultNote);
   }
+
+  useEffect(() => {
+    if (confirmingId !== null) {
+      cancelDeleteRef.current?.focus();
+    }
+  }, [confirmingId]);
 
   useEffect(() => {
     return () => {
@@ -59,6 +77,14 @@ export function BookmarksDrawer({
   }, []);
 
   const sorted = sortByTime(bookmarks);
+  const hasUnsavedNoteDraft = note.trim() !== defaultNote.trim();
+
+  function cancelConfirm(bookmarkId: string): void {
+    setConfirmingId(null);
+    requestAnimationFrame(() => {
+      deleteTriggerRefs.current.get(bookmarkId)?.focus();
+    });
+  }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -96,6 +122,12 @@ export function BookmarksDrawer({
             id={noteId}
             value={note}
             onChange={(event) => setNote(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && hasUnsavedNoteDraft) {
+                event.preventDefault();
+                event.currentTarget.blur();
+              }
+            }}
             rows={2}
             className="w-full rounded-lg border border-field bg-sunken px-3 py-2 text-sm text-fg caret-accent-text placeholder:text-fg-3 transition-colors duration-150"
           />
@@ -111,39 +143,87 @@ export function BookmarksDrawer({
       </form>
 
       <div className="space-y-2 border-t border-line pt-4">
-        <h2 className="text-sm font-semibold text-fg">{`Saved steps (${sorted.length})`}</h2>
+        <h2 ref={listHeadingRef} tabIndex={-1} className="text-sm font-semibold text-fg outline-none">
+          {`Saved steps (${sorted.length})`}
+        </h2>
         {sorted.length === 0 ? (
           <p className="text-sm text-fg-3">No saved steps yet.</p>
         ) : (
           <ul className="divide-y divide-line rounded-lg border border-line bg-sunken/60">
-            {sorted.map((bookmark) => (
-              <li key={bookmark.id} className="p-2.5">
-                <div className="flex items-start gap-2">
-                  <button
-                    type="button"
-                    aria-label={`Jump to ${bookmark.title} at ${formatTimestamp(bookmark.timestampSec)}`}
-                    onClick={() => onJumpToBookmark(bookmark)}
-                    className="flex min-w-0 flex-1 items-baseline gap-2.5 rounded-md text-left text-sm text-fg transition-colors duration-150 hover:text-accent-text"
-                  >
-                    <span className="shrink-0 text-xs font-medium tabular-nums text-fg-3">
-                      {formatTimestamp(bookmark.timestampSec)}
-                    </span>
-                    <span className="truncate font-medium">{bookmark.title}</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Delete bookmark ${bookmark.title}`}
-                    onClick={() => onDeleteBookmark(bookmark.id)}
-                    className={`shrink-0 rounded-md px-2 py-1 text-xs font-medium text-fg-3 hover:bg-raised hover:text-tone-alert focus-visible:text-tone-alert ${TACTILE_PRESS}`}
-                  >
-                    Delete
-                  </button>
-                </div>
-                {bookmark.note ? (
-                  <p className="mt-1 whitespace-pre-wrap pl-11 text-xs leading-relaxed text-fg-3">{bookmark.note}</p>
-                ) : null}
-              </li>
-            ))}
+            {sorted.map((bookmark) => {
+              const isConfirming = confirmingId === bookmark.id;
+              return (
+                <li
+                  key={bookmark.id}
+                  className="p-2.5"
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape' && isConfirming) {
+                      event.preventDefault();
+                      cancelConfirm(bookmark.id);
+                    }
+                  }}
+                >
+                  <div className="flex items-start gap-2">
+                    <button
+                      type="button"
+                      aria-label={`Jump to ${bookmark.title} at ${formatTimestamp(bookmark.timestampSec)}`}
+                      onClick={() => onJumpToBookmark(bookmark)}
+                      className="flex min-w-0 flex-1 items-baseline gap-2.5 rounded-md text-left text-sm text-fg transition-colors duration-150 hover:text-accent-text"
+                    >
+                      <span className="shrink-0 text-xs font-medium tabular-nums text-fg-3">
+                        {formatTimestamp(bookmark.timestampSec)}
+                      </span>
+                      <span className="truncate font-medium">{bookmark.title}</span>
+                    </button>
+                    {isConfirming ? (
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          aria-label={`Confirm delete bookmark ${bookmark.title}`}
+                          onClick={() => {
+                            setConfirmingId(null);
+                            onDeleteBookmark(bookmark.id);
+                            listHeadingRef.current?.focus();
+                          }}
+                          className={`${BTN_DANGER} h-7 px-2 text-xs`}
+                        >
+                          Confirm
+                        </button>
+                        <button
+                          ref={cancelDeleteRef}
+                          type="button"
+                          onClick={() => cancelConfirm(bookmark.id)}
+                          className={`${BTN_SECONDARY} h-7 px-2 text-xs`}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        ref={(node) => {
+                          if (node) {
+                            deleteTriggerRefs.current.set(bookmark.id, node);
+                          } else {
+                            deleteTriggerRefs.current.delete(bookmark.id);
+                          }
+                        }}
+                        type="button"
+                        aria-label={`Delete bookmark ${bookmark.title}`}
+                        onClick={() => setConfirmingId(bookmark.id)}
+                        className={`shrink-0 rounded-md px-2 py-1 text-xs font-medium text-fg-3 hover:bg-raised hover:text-tone-alert focus-visible:text-tone-alert ${TACTILE_PRESS}`}
+                      >
+                        Delete
+                      </button>
+                    )}
+                  </div>
+                  {bookmark.note ? (
+                    <p className="mt-1 whitespace-pre-wrap pl-11 text-xs leading-relaxed text-fg-3">
+                      {bookmark.note}
+                    </p>
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>

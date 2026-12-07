@@ -273,7 +273,10 @@ export function ImportTutorialWizard({
             autoComplete="off"
             placeholder="https://www.youtube.com/watch?v=..."
             value={url}
-            onChange={(event) => setUrl(event.target.value)}
+            onChange={(event) => {
+              setUrl(event.target.value);
+              setFormError(null);
+            }}
             aria-invalid={urlMessage !== null}
             aria-describedby={urlMessage ? urlHintId : undefined}
             className={`${FIELD} h-10 flex-1`}
@@ -407,7 +410,10 @@ export function ImportTutorialWizard({
                     max={MAX_TARGET_DAYS}
                     inputMode="numeric"
                     value={targetDaysText}
-                    onChange={(event) => setTargetDaysText(event.target.value)}
+                    onChange={(event) => {
+                      setTargetDaysText(event.target.value);
+                      setFormError(null);
+                    }}
                     className={FIELD}
                   />
                 </div>
@@ -423,7 +429,10 @@ export function ImportTutorialWizard({
                     max={MAX_MINUTES_PER_DAY}
                     inputMode="numeric"
                     value={minutesText}
-                    onChange={(event) => setMinutesText(event.target.value)}
+                    onChange={(event) => {
+                      setMinutesText(event.target.value);
+                      setFormError(null);
+                    }}
                     className={FIELD}
                   />
                 </div>
@@ -470,7 +479,10 @@ export function ImportTutorialWizard({
               inputMode="numeric"
               placeholder="60"
               value={manualMinText}
-              onChange={(event) => setManualMinText(event.target.value)}
+              onChange={(event) => {
+                setManualMinText(event.target.value);
+                setFormError(null);
+              }}
               className={FIELD}
             />
           </div>

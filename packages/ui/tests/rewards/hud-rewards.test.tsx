@@ -519,11 +519,16 @@ describe('BookmarksDrawer', () => {
     expect(onJump).toHaveBeenCalledWith(expect.objectContaining({ id: 'bm-a', timestampSec: 90 }));
   });
 
-  it('deletes a bookmark and shows the empty state when none remain', async () => {
+  it('deletes a bookmark after inline confirmation and shows the empty state when none remain', async () => {
     const user = userEvent.setup();
     render(<DrawerHarness initial={[bookmark('bm-a', 90, 'Checkpoint')]} />);
 
     await user.click(screen.getByRole('button', { name: 'Delete bookmark Checkpoint' }));
+    expect(
+      screen.getByRole('button', { name: 'Jump to Checkpoint at 1:30' })
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Confirm delete bookmark Checkpoint' }));
 
     expect(
       screen.queryByRole('button', { name: 'Jump to Checkpoint at 1:30' })
@@ -543,6 +548,7 @@ describe('BookmarksDrawer', () => {
     expect(onJump).toHaveBeenCalledWith(expect.objectContaining({ timestampSec: 65 }));
 
     await user.click(screen.getByRole('button', { name: 'Delete bookmark Intro to hooks' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm delete bookmark Intro to hooks' }));
     expect(screen.getByText('Saved steps (0)')).toBeInTheDocument();
   });
 });

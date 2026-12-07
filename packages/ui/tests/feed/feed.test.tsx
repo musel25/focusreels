@@ -719,24 +719,34 @@ describe('ReelsFeed filler integration', () => {
   });
 
   it('adjusts main video playback speed via stepper buttons and [ / ] keys and renders Fullscreen toggle', () => {
-    const onChangePlaybackRate = vi.fn();
-    const { player } = renderFeed({ playbackRate: 1, onChangePlaybackRate });
+    const originalFullscreenEnabled = Object.getOwnPropertyDescriptor(document, 'fullscreenEnabled');
+    Object.defineProperty(document, 'fullscreenEnabled', { value: true, configurable: true });
+    try {
+      const onChangePlaybackRate = vi.fn();
+      const { player } = renderFeed({ playbackRate: 1, onChangePlaybackRate });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Faster video' }));
-    expect(onChangePlaybackRate).toHaveBeenLastCalledWith(1.25);
+      fireEvent.click(screen.getByRole('button', { name: 'Faster video' }));
+      expect(onChangePlaybackRate).toHaveBeenLastCalledWith(1.25);
 
-    fireEvent.keyDown(window, { key: '[' });
-    expect(onChangePlaybackRate).toHaveBeenLastCalledWith(0.75);
+      fireEvent.keyDown(window, { key: '[' });
+      expect(onChangePlaybackRate).toHaveBeenLastCalledWith(0.75);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Reset video speed' }));
-    expect(onChangePlaybackRate).toHaveBeenLastCalledWith(1);
+      fireEvent.click(screen.getByRole('button', { name: 'Reset video speed' }));
+      expect(onChangePlaybackRate).toHaveBeenLastCalledWith(1);
 
-    const requestFullscreen = vi.fn().mockRejectedValue(new Error('blocked'));
-    const stage = screen.getByTestId('shorts-stage');
-    Object.defineProperty(stage, 'requestFullscreen', { value: requestFullscreen, configurable: true });
-    fireEvent.click(screen.getByRole('button', { name: 'Fullscreen' }));
-    expect(requestFullscreen).toHaveBeenCalledTimes(1);
-    expect(player.getSnapshot().playbackRate).toBe(1);
+      const requestFullscreen = vi.fn().mockRejectedValue(new Error('blocked'));
+      const stage = screen.getByTestId('shorts-stage');
+      Object.defineProperty(stage, 'requestFullscreen', { value: requestFullscreen, configurable: true });
+      fireEvent.click(screen.getByRole('button', { name: 'Fullscreen' }));
+      expect(requestFullscreen).toHaveBeenCalledTimes(1);
+      expect(player.getSnapshot().playbackRate).toBe(1);
+    } finally {
+      if (originalFullscreenEnabled) {
+        Object.defineProperty(document, 'fullscreenEnabled', originalFullscreenEnabled);
+      } else {
+        delete (document as unknown as Record<string, unknown>).fullscreenEnabled;
+      }
+    }
   });
 
   it('clamps speed steps cleanly at 0.5x and 2x and steps off-grid rates to the nearest neighbor', () => {

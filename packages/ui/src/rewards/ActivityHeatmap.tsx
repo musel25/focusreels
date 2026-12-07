@@ -60,7 +60,6 @@ export function ActivityHeatmap({ activityLog, todayIso, days = 28 }: ActivityHe
             <li key={cell.dateIso} className="group relative">
               <span
                 role="img"
-                tabIndex={0}
                 aria-label={label}
                 aria-current={isToday ? 'date' : undefined}
                 data-testid="heatmap-cell"
@@ -71,7 +70,7 @@ export function ActivityHeatmap({ activityLog, todayIso, days = 28 }: ActivityHe
               />
               <span
                 aria-hidden="true"
-                className={`pointer-events-none absolute bottom-full z-20 mb-1.5 whitespace-nowrap rounded-lg border border-line-strong bg-surface px-2 py-1 text-xs font-medium tabular-nums text-fg opacity-0 shadow-float transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 ${tooltipAlignClass(index)}`}
+                className={`pointer-events-none absolute bottom-full z-20 mb-1.5 whitespace-nowrap rounded-lg border border-line-strong bg-surface px-2 py-1 text-xs font-medium tabular-nums text-fg opacity-0 shadow-float transition-opacity duration-150 group-hover:opacity-100 ${tooltipAlignClass(index)}`}
               >
                 {label}
               </span>

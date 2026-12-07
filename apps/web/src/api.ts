@@ -144,21 +144,50 @@ function parseReels(value: unknown): ReelSegment[] {
   return reels;
 }
 
+export interface FetchVideoOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+const DEFAULT_VIDEO_TIMEOUT_MS = 15_000;
+
 /**
  * Loads video metadata and captions for a YouTube URL or ID.
- * Throws an Error with a readable message when the request fails or the reply is malformed.
+ * Throws an Error with a readable message when the request fails, times out, or the reply is malformed.
  */
 export async function fetchVideoFromApi(
   url: string,
-  fetchImpl: typeof fetch = defaultFetch
+  fetchImpl: typeof fetch = defaultFetch,
+  options: FetchVideoOptions = {}
 ): Promise<FetchedVideo> {
   const endpoint = `${API_BASE}/video?url=${encodeURIComponent(url)}`;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_VIDEO_TIMEOUT_MS;
+  const controller = new AbortController();
+  const externalSignal = options.signal;
+
+  const abortFromExternal = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', abortFromExternal, { once: true });
+    }
+  }
+  const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
 
   let response: Response;
   try {
-    response = await fetchImpl(endpoint, { headers: { Accept: 'application/json' } });
+    response = await fetchImpl(endpoint, {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal
+    });
   } catch {
     throw new Error('Could not reach the FocusReels API.');
+  } finally {
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+    externalSignal?.removeEventListener('abort', abortFromExternal);
   }
 
   if (!response.ok) {

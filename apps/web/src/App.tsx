@@ -10,6 +10,7 @@ import {
   loadAppState,
   loadTranscriptCache,
   markReelCompleted,
+  parseYouTubeUrl,
   previewResplit,
   removeStepBookmark,
   removeTranscriptCache,
@@ -95,6 +96,8 @@ const VIEW_TABS: ReadonlyArray<{ value: View; label: string }> = [
 ];
 
 const PREVIEW_DEBOUNCE_MS = 350;
+const MAX_PREVIEW_CACHE = 20;
+const VIDEO_FETCH_TIMEOUT_MS = 15_000;
 
 interface Celebration {
   kind: CelebrationKind;
@@ -167,8 +170,10 @@ export function App(props: AppProps = {}) {
   const [previewDurationSec, setPreviewDurationSec] = useState<number | undefined>(undefined);
   const [previewLoading, setPreviewLoading] = useState(false);
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const previewAbortRef = useRef<AbortController | null>(null);
   const previewRequestIdRef = useRef(0);
   const previewCacheRef = useRef<Map<string, Promise<FetchedVideo>>>(new Map());
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [pendingResplitFocus, setPendingResplitFocus] = useState(false);
   const [resplitNotice, setResplitNotice] = useState<string | null>(null);
 
@@ -211,6 +216,7 @@ export function App(props: AppProps = {}) {
       if (previewTimerRef.current !== null) {
         clearTimeout(previewTimerRef.current);
       }
+      previewAbortRef.current?.abort();
     };
   }, []);
 
@@ -220,12 +226,17 @@ export function App(props: AppProps = {}) {
         clearTimeout(previewTimerRef.current);
         previewTimerRef.current = null;
       }
+      previewAbortRef.current?.abort();
+      previewAbortRef.current = null;
+
       const reqId = ++previewRequestIdRef.current;
+      setPreviewDurationSec(undefined);
       if (!validUrl) {
-        setPreviewDurationSec(undefined);
         setPreviewLoading(false);
         return;
       }
+
+      const cacheKey = parseYouTubeUrl(validUrl)?.videoId ?? validUrl;
 
       previewTimerRef.current = setTimeout(() => {
         previewTimerRef.current = null;
@@ -233,10 +244,21 @@ export function App(props: AppProps = {}) {
           return;
         }
         setPreviewLoading(true);
-        let pending = previewCacheRef.current.get(validUrl);
+        let pending = previewCacheRef.current.get(cacheKey);
         if (!pending) {
-          pending = fetchVideoFromApi(validUrl, fetchImpl);
-          previewCacheRef.current.set(validUrl, pending);
+          const controller = new AbortController();
+          previewAbortRef.current = controller;
+          if (previewCacheRef.current.size >= MAX_PREVIEW_CACHE) {
+            const oldestKey = previewCacheRef.current.keys().next().value;
+            if (oldestKey !== undefined) {
+              previewCacheRef.current.delete(oldestKey);
+            }
+          }
+          pending = fetchVideoFromApi(validUrl, fetchImpl, {
+            signal: controller.signal,
+            timeoutMs: VIDEO_FETCH_TIMEOUT_MS
+          });
+          previewCacheRef.current.set(cacheKey, pending);
         }
         pending
           .then((fetched) => {
@@ -246,7 +268,7 @@ export function App(props: AppProps = {}) {
             setPreviewDurationSec(fetched.metadata.durationSec > 0 ? fetched.metadata.durationSec : undefined);
           })
           .catch(() => {
-            previewCacheRef.current.delete(validUrl);
+            previewCacheRef.current.delete(cacheKey);
             if (previewRequestIdRef.current === reqId) {
               setPreviewDurationSec(undefined);
             }
@@ -684,17 +706,24 @@ export function App(props: AppProps = {}) {
 
     setImportBusy(true);
     setImportError(null);
+    const cacheKey = input.videoId || input.url;
     let fetched: FetchedVideo | null = null;
     try {
-      const cached = previewCacheRef.current.get(input.url);
-      fetched = cached ? await cached : await fetchVideoFromApi(input.url, fetchImpl);
+      const cached = previewCacheRef.current.get(cacheKey);
+      if (cached) {
+        // Detach the preview abort controller so this shared in-flight request completes for import.
+        previewAbortRef.current = null;
+        fetched = await cached;
+      } else {
+        fetched = await fetchVideoFromApi(input.url, fetchImpl, { timeoutMs: VIDEO_FETCH_TIMEOUT_MS });
+      }
     } catch {
-      previewCacheRef.current.delete(input.url);
+      previewCacheRef.current.delete(cacheKey);
       fetched = null;
     }
     try {
       const built = buildImportedTutorial(input, fetched, todayIso, new Date().toISOString());
-      previewCacheRef.current.delete(input.url);
+      previewCacheRef.current.delete(cacheKey);
       setPreviewDurationSec(undefined);
       activateTutorial(built.tutorial, built.cues);
     } catch (error) {
@@ -772,6 +801,7 @@ export function App(props: AppProps = {}) {
     return (
       <div className="mx-auto flex w-full min-w-0 flex-col gap-2 overflow-x-clip">
         <ProgressHud
+          key={tutorial.metadata.videoId}
           reelIndex={visibleIndex}
           totalReels={visibleReels.length}
           reelElapsedSec={reelElapsedSec}
@@ -927,15 +957,39 @@ export function App(props: AppProps = {}) {
               role="tablist"
               className="flex w-full items-center gap-0.5 rounded-full border border-line bg-sunken p-0.5 sm:w-auto"
             >
-              {VIEW_TABS.map((item) => (
+              {VIEW_TABS.map((item, index) => (
                 <button
                   key={item.value}
+                  ref={(node) => {
+                    tabRefs.current[index] = node;
+                  }}
                   id={`tab-${item.value}`}
                   type="button"
                   role="tab"
+                  tabIndex={view === item.value ? 0 : -1}
                   aria-selected={view === item.value}
                   aria-controls="panel-main"
                   onClick={() => selectView(item.value)}
+                  onKeyDown={(event) => {
+                    let nextIndex: number | null = null;
+                    if (event.key === 'ArrowRight') {
+                      nextIndex = (index + 1) % VIEW_TABS.length;
+                    } else if (event.key === 'ArrowLeft') {
+                      nextIndex = (index - 1 + VIEW_TABS.length) % VIEW_TABS.length;
+                    } else if (event.key === 'Home') {
+                      nextIndex = 0;
+                    } else if (event.key === 'End') {
+                      nextIndex = VIEW_TABS.length - 1;
+                    }
+                    if (nextIndex !== null) {
+                      event.preventDefault();
+                      const nextTab = VIEW_TABS[nextIndex];
+                      if (nextTab) {
+                        selectView(nextTab.value);
+                        tabRefs.current[nextIndex]?.focus();
+                      }
+                    }
+                  }}
                   className={`h-8 flex-1 rounded-full px-3.5 text-xs font-medium transition-colors duration-150 sm:flex-none ${
                     view === item.value
                       ? 'bg-raised text-fg'

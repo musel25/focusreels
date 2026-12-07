@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { getTutorialProgressStats, type TutorialRecord } from '@focusreels/core';
 import { Trash2 } from 'lucide-react';
 import { BTN_DANGER, BTN_PRIMARY, BTN_SECONDARY } from '../primitives/controls.js';
@@ -25,18 +25,40 @@ interface TutorialCardProps {
   isActive: boolean;
   onSelect: (videoId: string) => void;
   onDelete: (videoId: string) => void;
+  onAfterDelete: () => void;
 }
 
-function TutorialCard({ tutorial, isActive, onSelect, onDelete }: TutorialCardProps) {
+function TutorialCard({ tutorial, isActive, onSelect, onDelete, onAfterDelete }: TutorialCardProps) {
   const baseId = useId();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const deleteTriggerRef = useRef<HTMLButtonElement>(null);
   const { metadata } = tutorial;
   const stats = getTutorialProgressStats(tutorial);
   const resumeNumber = clampReelIndex(tutorial.currentReelIndex, tutorial.reels.length) + 1;
 
+  useEffect(() => {
+    if (confirmingDelete) {
+      cancelRef.current?.focus();
+    }
+  }, [confirmingDelete]);
+
+  function cancelDelete() {
+    setConfirmingDelete(false);
+    requestAnimationFrame(() => {
+      deleteTriggerRef.current?.focus();
+    });
+  }
+
   return (
     <article
       aria-labelledby={`${baseId}-title`}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && confirmingDelete) {
+          event.preventDefault();
+          cancelDelete();
+        }
+      }}
       className="flex h-full flex-col overflow-hidden rounded-xl border border-line bg-surface text-fg transition-colors duration-150 hover:border-line-strong"
     >
       <div className="relative aspect-video bg-sunken">
@@ -78,7 +100,7 @@ function TutorialCard({ tutorial, isActive, onSelect, onDelete }: TutorialCardPr
             className="h-1 overflow-hidden rounded-full bg-raised"
           >
             <div
-              className="h-full rounded-full bg-accent transition-[width] duration-[360ms] ease-calm"
+              className="h-full rounded-full bg-accent transition-[width] duration-[360ms] ease-calm motion-reduce:transition-none"
               style={{ width: `${stats.percent}%` }}
             />
           </div>
@@ -91,14 +113,18 @@ function TutorialCard({ tutorial, isActive, onSelect, onDelete }: TutorialCardPr
               <button
                 type="button"
                 aria-label={`Confirm delete ${metadata.title}`}
-                onClick={() => onDelete(metadata.videoId)}
+                onClick={() => {
+                  onDelete(metadata.videoId);
+                  onAfterDelete();
+                }}
                 className={`${BTN_DANGER} flex-1`}
               >
                 Confirm delete
               </button>
               <button
+                ref={cancelRef}
                 type="button"
-                onClick={() => setConfirmingDelete(false)}
+                onClick={cancelDelete}
                 className={BTN_SECONDARY}
               >
                 Cancel
@@ -114,6 +140,7 @@ function TutorialCard({ tutorial, isActive, onSelect, onDelete }: TutorialCardPr
                 {`Resume Reel #${resumeNumber}`}
               </button>
               <button
+                ref={deleteTriggerRef}
                 type="button"
                 aria-label={`Delete ${metadata.title}`}
                 onClick={() => setConfirmingDelete(true)}
@@ -129,7 +156,7 @@ function TutorialCard({ tutorial, isActive, onSelect, onDelete }: TutorialCardPr
   );
 }
 
-/** Shows saved tutorials as a responsive card grid, with progress, resume, and inline delete confirmation. */
+/** Shows saved tutorials as a responsive card grid, with progress, resume, and accessible inline delete confirmation. */
 export function TutorialLibrary({
   tutorials,
   activeVideoId,
@@ -137,6 +164,7 @@ export function TutorialLibrary({
   onDeleteTutorial
 }: TutorialLibraryProps) {
   const headingId = useId();
+  const headingRef = useRef<HTMLHeadingElement>(null);
 
   if (tutorials.length === 0) {
     return (
@@ -150,7 +178,12 @@ export function TutorialLibrary({
   return (
     <section aria-labelledby={headingId} className="space-y-4">
       <div className="flex items-baseline justify-between gap-2">
-        <h2 id={headingId} className="text-base font-semibold tracking-tight text-fg">
+        <h2
+          ref={headingRef}
+          id={headingId}
+          tabIndex={-1}
+          className="text-base font-semibold tracking-tight text-fg outline-none"
+        >
           Your tutorials
         </h2>
         <span className="text-xs tabular-nums text-fg-3">{pluralize(tutorials.length, 'tutorial')}</span>
@@ -163,6 +196,11 @@ export function TutorialLibrary({
               isActive={tutorial.metadata.videoId === activeVideoId}
               onSelect={onSelectTutorial}
               onDelete={onDeleteTutorial}
+              onAfterDelete={() => {
+                requestAnimationFrame(() => {
+                  headingRef.current?.focus();
+                });
+              }}
             />
           </li>
         ))}

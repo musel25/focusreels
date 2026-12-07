@@ -31,7 +31,8 @@ const COPY: Record<CelebrationKind, { title: string; body: string }> = {
 
 /**
  * Calm milestone dialog for a finished micro-set or daily goal.
- * Closes after any action, backdrop click, or Escape (calling `onDismiss`).
+ * Closes after clicking either action (`onContinueBonus` or `onStopForToday`),
+ * or after a backdrop click or Escape (which calls `onDismiss`).
  */
 export function CelebrationModal({
   kind,

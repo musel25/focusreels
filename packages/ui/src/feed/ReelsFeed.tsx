@@ -54,6 +54,7 @@ const SWIPE_THRESHOLD_PX = 50;
 const HOLD_RATE = 2;
 const OVERLAY_IDLE_MS = 2500;
 const SPEED_TOAST_MS = 900;
+const CENTER_FLASH_MS = 480;
 
 const INITIAL_SNAPSHOT: PlayerStateSnapshot = {
   isReady: false,
@@ -224,6 +225,9 @@ export function ReelsFeed(props: ReelsFeedProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const menuAnchorRef = useRef<HTMLDivElement>(null);
+  const reelsTriggerRef = useRef<HTMLButtonElement>(null);
+  const moreTriggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<PlayerAdapter | null>(null);
   const loadedVideoIdRef = useRef<string | null>(null);
   const positionedReelIdRef = useRef<string | null>(null);
@@ -298,20 +302,46 @@ export function ReelsFeed(props: ReelsFeedProps) {
     };
   }, []);
 
-  // Close utility popovers on Escape or outside click.
+  // Clear center play/pause flash via timer so it also clears under prefers-reduced-motion.
+  const centerFlashId = centerFlash?.id ?? null;
+  useEffect(() => {
+    if (centerFlashId === null) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      setCenterFlash((current) => (current?.id === centerFlashId ? null : current));
+    }, CENTER_FLASH_MS);
+    return () => clearTimeout(timer);
+  }, [centerFlashId]);
+
+  const closeMenu = useCallback((restoreFocusTo?: 'reels' | 'more') => {
+    setOpenMenu('none');
+    if (restoreFocusTo === 'reels') {
+      reelsTriggerRef.current?.focus();
+    } else if (restoreFocusTo === 'more') {
+      moreTriggerRef.current?.focus();
+    }
+  }, []);
+
+  // Move focus into an opened popover and close on Escape or outside click.
   useEffect(() => {
     if (openMenu === 'none') {
       return;
     }
+    const firstFocusable = popoverRef.current?.querySelector<HTMLElement>(
+      'button:not([disabled]), select:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    );
+    firstFocusable?.focus();
+
     const handlePointerDown = (event: PointerEvent) => {
       if (menuAnchorRef.current && !menuAnchorRef.current.contains(event.target as Node)) {
-        setOpenMenu('none');
+        closeMenu();
       }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        setOpenMenu('none');
+        closeMenu(openMenu);
       }
     };
     document.addEventListener('pointerdown', handlePointerDown);
@@ -320,14 +350,18 @@ export function ReelsFeed(props: ReelsFeedProps) {
       document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [openMenu]);
+  }, [openMenu, closeMenu]);
 
   const effectiveFillerRate = Math.max(baseRate, fillerPlaybackRate ?? 2);
   const playbackRate = activeReel
     ? getPlaybackRateForReel(activeReel, watchMode, holding ? HOLD_RATE : baseRate, effectiveFillerRate)
     : baseRate;
 
-  const canFullscreen = typeof document !== 'undefined' && document.fullscreenEnabled !== false;
+  const canFullscreen =
+    typeof document !== 'undefined' &&
+    document.fullscreenEnabled !== false &&
+    (document.fullscreenEnabled === true ||
+      (typeof Element !== 'undefined' && typeof Element.prototype.requestFullscreen === 'function'));
 
   const toggleFullscreen = useCallback(() => {
     const stage = stageRef.current;
@@ -516,7 +550,7 @@ export function ReelsFeed(props: ReelsFeedProps) {
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) {
         return;
       }
-      if (isTextEntryTarget(event.target) || document.querySelector('[role="dialog"]')) {
+      if (openMenu !== 'none' || isTextEntryTarget(event.target) || document.querySelector('[role="dialog"]')) {
         return;
       }
       switch (event.key) {
@@ -572,7 +606,7 @@ export function ReelsFeed(props: ReelsFeedProps) {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [navigateBy, togglePlay, bookmark, completeAndNext, baseRate, setBaseRate, toggleFullscreen]);
+  }, [openMenu, navigateBy, togglePlay, bookmark, completeAndNext, baseRate, setBaseRate, toggleFullscreen]);
 
   const handleWheel = (event: ReactWheelEvent<HTMLDivElement>) => {
     if (Math.abs(event.deltaY) < WHEEL_THRESHOLD_PX || wheelLockTimerRef.current !== null) {
@@ -679,7 +713,6 @@ export function ReelsFeed(props: ReelsFeedProps) {
                 {centerFlash ? (
                   <span
                     key={centerFlash.id}
-                    onAnimationEnd={() => setCenterFlash(null)}
                     className="pointer-events-none absolute flex size-16 items-center justify-center rounded-full border border-line-strong bg-overlay text-fg backdrop-blur-md motion-safe:animate-center-flash"
                   >
                     {centerFlash.kind === 'play' ? (
@@ -985,6 +1018,7 @@ export function ReelsFeed(props: ReelsFeedProps) {
               onPointerUp={endHold}
               onPointerLeave={endHold}
               onPointerCancel={endHold}
+              onBlur={endHold}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' || event.key === ' ') {
                   event.preventDefault();
@@ -1044,9 +1078,9 @@ export function ReelsFeed(props: ReelsFeedProps) {
 
         <div className="flex items-center gap-1.5">
           <button
+            ref={reelsTriggerRef}
             type="button"
             aria-expanded={openMenu === 'reels'}
-            aria-haspopup="true"
             onClick={() => setOpenMenu((current) => (current === 'reels' ? 'none' : 'reels'))}
             className={openMenu === 'reels' ? UTILITY_CHIP_ACTIVE : UTILITY_CHIP}
           >
@@ -1055,10 +1089,10 @@ export function ReelsFeed(props: ReelsFeedProps) {
           </button>
 
           <button
+            ref={moreTriggerRef}
             type="button"
             aria-label="More options"
             aria-expanded={openMenu === 'more'}
-            aria-haspopup="true"
             onClick={() => setOpenMenu((current) => (current === 'more' ? 'none' : 'more'))}
             className={openMenu === 'more' ? UTILITY_CHIP_ACTIVE : UTILITY_CHIP}
           >
@@ -1068,54 +1102,57 @@ export function ReelsFeed(props: ReelsFeedProps) {
 
         {/* Reels list popover */}
         {openMenu === 'reels' ? (
-          <aside
-            aria-label="Reel rail"
+          <div
+            ref={popoverRef}
             className="absolute bottom-full right-0 z-30 mb-2 max-h-80 w-full max-w-md overflow-y-auto rounded-xl border border-line-strong bg-surface p-2 text-fg shadow-float motion-safe:animate-rise-in"
           >
-            <div className="flex items-center justify-between px-2 pb-1.5 pt-1">
-              <span className="eyebrow">Reels</span>
-              <span className="text-xs tabular-nums text-fg-3">{`${reelCount} total`}</span>
-            </div>
-            {reelCount === 0 ? (
-              <p className="px-2 py-3 text-sm text-fg-3">No reels yet.</p>
-            ) : (
-              <nav aria-label="Reel list" className="space-y-0.5">
-                {reels.map((reel, index) => {
-                  const reelBadge = RELEVANCE_BADGES[reel.relevance] ?? RELEVANCE_BADGES.core;
-                  const isCurrent = index === activeIndex;
-                  return (
-                    <button
-                      key={reel.id}
-                      type="button"
-                      aria-current={isCurrent ? 'true' : undefined}
-                      onClick={() => {
-                        onSelectReel(index);
-                        setOpenMenu('none');
-                      }}
-                      className={`flex h-9 w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left transition-colors duration-150 ${
-                        isCurrent ? 'bg-raised text-fg' : 'text-fg-2 hover:bg-raised/60 hover:text-fg'
-                      }`}
-                    >
-                      <span className="w-5 shrink-0 text-xs font-medium tabular-nums text-fg-3">{index + 1}</span>
-                      <span className="min-w-0 flex-1 truncate text-xs font-medium">{reel.title}</span>
-                      <span className="shrink-0 text-xs tabular-nums text-fg-3">{formatTimestamp(reel.startSec)}</span>
-                      {completedSet.has(reel.id) ? (
-                        <Check aria-hidden="true" className="size-3.5 shrink-0 text-accent-text" />
-                      ) : null}
-                      <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${reelBadge.className}`}>
-                        {reelBadge.label}
-                      </span>
-                    </button>
-                  );
-                })}
-              </nav>
-            )}
-          </aside>
+            <aside aria-label="Reel rail">
+              <div className="flex items-center justify-between px-2 pb-1.5 pt-1">
+                <span className="eyebrow">Reels</span>
+                <span className="text-xs tabular-nums text-fg-3">{`${reelCount} total`}</span>
+              </div>
+              {reelCount === 0 ? (
+                <p className="px-2 py-3 text-sm text-fg-3">No reels yet.</p>
+              ) : (
+                <nav aria-label="Reel list" className="space-y-0.5">
+                  {reels.map((reel, index) => {
+                    const reelBadge = RELEVANCE_BADGES[reel.relevance] ?? RELEVANCE_BADGES.core;
+                    const isCurrent = index === activeIndex;
+                    return (
+                      <button
+                        key={reel.id}
+                        type="button"
+                        aria-current={isCurrent ? 'true' : undefined}
+                        onClick={() => {
+                          onSelectReel(index);
+                          closeMenu('reels');
+                        }}
+                        className={`flex h-9 w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left transition-colors duration-150 ${
+                          isCurrent ? 'bg-raised text-fg' : 'text-fg-2 hover:bg-raised/60 hover:text-fg'
+                        }`}
+                      >
+                        <span className="w-5 shrink-0 text-xs font-medium tabular-nums text-fg-3">{index + 1}</span>
+                        <span className="min-w-0 flex-1 truncate text-xs font-medium">{reel.title}</span>
+                        <span className="shrink-0 text-xs tabular-nums text-fg-3">{formatTimestamp(reel.startSec)}</span>
+                        {completedSet.has(reel.id) ? (
+                          <Check aria-hidden="true" className="size-3.5 shrink-0 text-accent-text" />
+                        ) : null}
+                        <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${reelBadge.className}`}>
+                          {reelBadge.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </nav>
+              )}
+            </aside>
+          </div>
         ) : null}
 
         {/* Secondary Watch actions popover (⋯) */}
         {openMenu === 'more' ? (
           <div
+            ref={popoverRef}
             role="region"
             aria-label="More playback options"
             className="absolute bottom-full right-0 z-30 mb-2 w-72 space-y-3 rounded-xl border border-line-strong bg-surface p-3.5 text-fg shadow-float motion-safe:animate-rise-in"

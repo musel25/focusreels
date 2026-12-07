@@ -1,5 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { formatTimestamp } from '@focusreels/core';
+
+const XP_TOAST_MS = 900;
 
 export interface ProgressHudProps {
   /** 0-based index of the reel on screen. */
@@ -51,7 +53,7 @@ function Meter({ label, percent, valueText, fillClassName }: MeterProps) {
       className="h-[2px] w-full overflow-hidden rounded-full bg-line-strong"
     >
       <div
-        className={`h-full rounded-full transition-[width] duration-[360ms] ease-calm ${fillClassName}`}
+        className={`h-full rounded-full transition-[width] duration-[360ms] ease-calm motion-reduce:transition-none ${fillClassName}`}
         style={{ width: `${rounded}%` }}
       />
     </div>
@@ -110,6 +112,18 @@ export function ProgressHud({
     setPrevDoneInSet(doneInSet);
     setPoppedPipIndex(doneInSet > prevDoneInSet ? doneInSet - 1 : null);
   }
+
+  // Clear XP toast via timer so it also clears under prefers-reduced-motion.
+  const xpToastId = xpToast?.id ?? null;
+  useEffect(() => {
+    if (xpToastId === null) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      setXpToast((current) => (current?.id === xpToastId ? null : current));
+    }, XP_TOAST_MS);
+    return () => clearTimeout(timer);
+  }, [xpToastId]);
 
   return (
     <section
@@ -193,7 +207,6 @@ export function ProgressHud({
               <span
                 key={xpToast.id}
                 aria-hidden="true"
-                onAnimationEnd={() => setXpToast(null)}
                 className="pointer-events-none absolute -top-4 right-0 whitespace-nowrap text-xs font-semibold tabular-nums text-accent-text motion-safe:animate-xp-rise"
               >
                 {`+${xpToast.amount} XP`}
