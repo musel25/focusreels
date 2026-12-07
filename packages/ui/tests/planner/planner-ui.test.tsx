@@ -125,6 +125,7 @@ describe('ImportTutorialWizard', () => {
     render(<ImportTutorialWizard onImport={onImport} />);
 
     await user.type(screen.getByLabelText('YouTube video link'), VALID_URL);
+    await user.click(screen.getByText('Preferences'));
     await user.click(screen.getByRole('radio', { name: '90s' }));
     await user.click(screen.getByRole('checkbox', { name: 'Overlap reels by 2s' }));
     await user.click(screen.getByRole('radio', { name: 'Minutes per day' }));
@@ -175,6 +176,7 @@ describe('ImportTutorialWizard', () => {
     const user = userEvent.setup();
     render(<ImportTutorialWizard onImport={vi.fn()} knownDurationSec={1800} />);
 
+    await user.click(screen.getByText('Preferences'));
     await user.click(screen.getByRole('radio', { name: 'Minutes per day' }));
 
     // 20 minutes per day at 60s per reel is 20 reels per day, so 30 reels need 2 days.
@@ -414,7 +416,7 @@ describe('TutorialLibrary', () => {
     expect(screen.getAllByText('Now playing')).toHaveLength(1);
   });
 
-  it('calls onSelectTutorial when resuming and onDeleteTutorial when deleting', async () => {
+  it('calls onSelectTutorial when resuming and requires inline confirmation before deleting', async () => {
     const user = userEvent.setup();
     const onSelectTutorial = vi.fn();
     const onDeleteTutorial = vi.fn();
@@ -431,6 +433,13 @@ describe('TutorialLibrary', () => {
     expect(onSelectTutorial).toHaveBeenCalledWith('vid-a');
 
     await user.click(screen.getByRole('button', { name: 'Delete Git Basics' }));
+    expect(onDeleteTutorial).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onDeleteTutorial).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Delete Git Basics' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm delete Git Basics' }));
     expect(onDeleteTutorial).toHaveBeenCalledWith('vid-b');
     expect(onSelectTutorial).toHaveBeenCalledTimes(1);
   });
