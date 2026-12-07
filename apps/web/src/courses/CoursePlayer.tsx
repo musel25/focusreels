@@ -6,6 +6,7 @@ import {
   type TimeRange
 } from '@focusreels/core';
 import { BTN_PRIMARY, FIELD } from '@focusreels/ui';
+import { LessonVideo } from './LessonVideo.js';
 import { VideoTimeline } from './VideoTimeline.js';
 
 interface Props {
@@ -162,7 +163,7 @@ export function CoursePlayer({
   const atBoundary = position >= stopSec;
   return (
     <div className="min-w-0 space-y-3">
-      <div ref={mount} data-lesson-video className="aspect-video min-h-[200px] w-full overflow-hidden rounded-xl bg-sunken" />
+      <LessonVideo mount={mount} />
       {failed ? (
         <p role="status" className="text-sm text-tone-alert">This video cannot play here. Open it on YouTube.</p>
       ) : null}

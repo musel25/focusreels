@@ -24,7 +24,7 @@ test('builds a course and keeps the next action readable at 320 px', async ({ pa
   await page.getByLabel('YouTube video or playlist link').fill(url);
   await page.getByRole('button', { name: 'Build course' }).click();
   await expect(page.getByRole('button', { name: 'Start SQL course' })).toBeVisible();
-  await page.getByRole('tab', { name: 'Plan' }).click();
+  await page.getByRole('button', { name: 'View plan for SQL course' }).click();
   await page.getByRole('button', { name: 'Adjust plan' }).click();
   await page.getByText('Finish by a date', { exact: true }).click();
   await expect(page.getByRole('radio', { name: 'Finish by a date' })).toBeChecked();
@@ -78,51 +78,51 @@ test('previews and seeks within a lesson at 320 px without moving progress', asy
   await expect(page.getByRole('heading', { name: 'Choose columns with SELECT' })).toBeVisible();
 });
 
-test('aligns the outline to the video and retains it in browser full screen', async ({ page }) => {
+test('fills browser full screen with the video and preserves the lesson position', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('/?mockPlayer=1');
   await page.getByRole('button', { name: 'Try a sample course' }).click();
   await page.getByRole('button', { name: 'Resume Choose columns with SELECT' }).click();
   const video = page.locator('[data-lesson-video]');
   const outline = page.getByRole('complementary', { name: 'Course outline' });
-  const confirmAlignment = async () => {
-    const [videoBox, outlineBox] = await Promise.all([video.boundingBox(), outline.boundingBox()]);
-    expect(videoBox).not.toBeNull();
-    expect(outlineBox!.x).toBeGreaterThanOrEqual(videoBox!.x + videoBox!.width);
-    expect(Math.abs(outlineBox!.y - videoBox!.y)).toBeLessThan(2);
-  };
-  await confirmAlignment();
+  const [videoBox, outlineBox] = await Promise.all([video.boundingBox(), outline.boundingBox()]);
+  expect(outlineBox!.x).toBeGreaterThanOrEqual(videoBox!.x + videoBox!.width);
+  expect(Math.abs(outlineBox!.y - videoBox!.y)).toBeLessThan(2);
+  const slider = page.getByRole('slider', { name: 'Lesson timeline' });
+  await slider.press('ArrowRight');
+  await expect.poll(async () => Number(await slider.getAttribute('aria-valuenow'))).toBeGreaterThan(0);
+  const position = await slider.getAttribute('aria-valuenow');
 
   await page.getByRole('button', { name: 'Full screen', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Exit full screen' })).toBeVisible();
-  expect(await page.evaluate(() => document.fullscreenElement?.getAttribute('aria-label'))).toBe('Lesson study');
-  await confirmAlignment();
-  await expect(page.getByRole('group', { name: 'Study progress' })).toBeVisible();
-  await outline.getByRole('button', { name: /^Limit results and find distinct values/ }).click();
-  await expect(page.getByRole('heading', { name: 'Limit results and find distinct values' })).toBeVisible();
-  expect(await page.evaluate(() => document.fullscreenElement?.contains(document.querySelector('[data-lesson-video]')))).toBe(true);
+  const fullScreen = page.locator(':fullscreen');
+  await expect(fullScreen.getByRole('complementary', { name: 'Course outline' })).toHaveCount(0);
+  await expect(fullScreen.getByRole('group', { name: 'Study progress' })).toHaveCount(0);
+  await expect(fullScreen.getByRole('slider')).toHaveCount(0);
+  expect(await video.boundingBox()).toEqual(await fullScreen.boundingBox());
+
   await page.getByRole('button', { name: 'Exit full screen' }).click();
   await expect(page.getByRole('button', { name: 'Full screen', exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.fullscreenElement)).toBeNull();
+  await expect(slider).toHaveAttribute('aria-valuenow', position!);
+  await expect(outline).toBeVisible();
 });
 
-test('lets a narrow-screen learner scroll to the outline in the fallback full-screen view', async ({ page }) => {
+test('fills a narrow viewport with the video when browser full screen is unavailable', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 640 });
   await page.addInitScript(() => Object.defineProperty(HTMLElement.prototype, 'requestFullscreen', { value: undefined }));
   await page.goto('/?mockPlayer=1');
   await page.getByRole('button', { name: 'Try a sample course' }).click();
   await page.getByRole('button', { name: 'Resume Choose columns with SELECT' }).click();
   await page.getByRole('button', { name: 'Full screen', exact: true }).click();
-  const study = page.getByRole('dialog', { name: 'Lesson study' });
-  const outline = study.getByRole('complementary', { name: 'Course outline' });
-  await expect(study.getByRole('slider', { name: 'Lesson timeline' })).toBeVisible();
-  await outline.scrollIntoViewIfNeeded();
-  await expect(outline.getByRole('button', { name: /^Choose columns with SELECT/ })).toBeInViewport();
-  expect(await study.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
-  expect(await study.evaluate((node) => node.scrollWidth)).toBe(390);
+  const video = page.getByRole('dialog', { name: 'Lesson video' });
+  await expect(video.getByRole('button', { name: 'Exit full screen' })).toBeFocused();
+  await expect(video.getByRole('slider')).toHaveCount(0);
+  expect(await video.locator('[data-lesson-video]').boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 640 });
   await page.keyboard.press('Escape');
-  await expect(study).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Full screen', exact: true })).toBeVisible();
+  await expect(video).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Full screen', exact: true })).toBeFocused();
+  await expect(page.getByRole('slider', { name: 'Lesson timeline' })).toBeVisible();
 });
 
 test.describe('touch timeline', () => {
@@ -167,12 +167,13 @@ test('shows each new milestone in order and lets the learner keep going', async 
   await mark.click();
   await expect(feedback).toHaveAttribute('data-milestone', 'module');
   await expect(feedback.getByRole('status')).toContainText('Select data');
-  await expect(page.getByRole('progressbar', { name: "Today's study" })).toHaveAttribute('aria-valuemax', '5');
+  await expect(page.getByRole('progressbar', { name: "Today's study" })).toHaveAttribute('aria-valuetext', '3 min 12 sec of 4 min 36 sec');
   await next.click();
   await expect(page.getByText('Stop for today 1:23')).toBeVisible();
   await mark.click();
   await expect(feedback).toHaveAttribute('data-milestone', 'day');
   await expect(feedback.getByRole('status')).toContainText('Today’s plan complete');
+  await expect(feedback.getByRole('status')).toContainText('4 min 36 sec of planned video complete');
   await expect(page.getByRole('button', { name: 'Done for today' })).toBeVisible();
   await page.getByRole('button', { name: 'Keep going' }).click();
   await expect(page.getByRole('heading', { name: 'Identify the source table with FROM' })).toBeVisible();
@@ -218,7 +219,8 @@ test('stores folders and progress through drag, reload, archive, and restore', a
   await page.reload();
   await folder.click();
   await expect(original).toBeVisible();
-  await expect(original.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '76');
+  await expect(original.getByRole('progressbar', { name: 'Read data with SQL progress' })).toHaveAttribute('aria-valuenow', '76');
+  await expect(original.getByRole('progressbar', { name: "Today's study" })).toHaveAttribute('aria-valuetext', '1 min 15 sec of 6 min 13 sec');
   await original.locator('summary').click();
   await original.getByLabel('Course name').fill('SQL notebook');
   await original.getByRole('button', { name: 'Save details' }).click();
@@ -232,7 +234,7 @@ test('stores folders and progress through drag, reload, archive, and restore', a
   const search = page.getByRole('searchbox', { name: 'Search courses' });
   await search.fill('analytics');
   await expect(course).toBeVisible();
-  await expect(course.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '76');
+  await expect(course.getByRole('progressbar', { name: 'SQL notebook progress' })).toHaveAttribute('aria-valuenow', '76');
   await course.getByRole('button', { name: 'Continue SQL notebook' }).click();
   await expect(page.getByRole('heading', { name: 'Limit results and find distinct values' })).toBeVisible();
 });
