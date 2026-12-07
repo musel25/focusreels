@@ -385,10 +385,10 @@ describe('ActivityHeatmap', () => {
   it('scales cell levels to the busiest day in the window', () => {
     render(<ActivityHeatmap activityLog={activityLog} todayIso={TODAY} />);
 
-    expect(screen.getByRole('img', { name: '2026-12-05: 12 reels' })).toHaveClass('bg-emerald-300');
+    expect(screen.getByRole('img', { name: '2026-12-05: 12 reels' })).toHaveClass('bg-accent/90');
     // 4 of 12 scales to level 2.
-    expect(screen.getByRole('img', { name: '2026-12-03: 4 reels' })).toHaveClass('bg-emerald-700');
-    expect(screen.getByRole('img', { name: '2026-12-01: 0 reels' })).toHaveClass('bg-zinc-800');
+    expect(screen.getByRole('img', { name: '2026-12-03: 4 reels' })).toHaveClass('bg-accent/42');
+    expect(screen.getByRole('img', { name: '2026-12-01: 0 reels' })).toHaveClass('bg-raised');
   });
 
   it('shows current streak, best streak, and total reels', () => {

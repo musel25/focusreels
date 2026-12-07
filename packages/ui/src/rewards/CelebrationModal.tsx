@@ -1,4 +1,7 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useId, useRef, useState } from 'react';
+import { Check } from 'lucide-react';
+import { BTN_GHOST, BTN_PRIMARY, SCRIM } from '../primitives/controls.js';
+import { useDialog } from '../primitives/useDialog.js';
 
 export type CelebrationKind = 'set' | 'daily-goal';
 
@@ -27,8 +30,8 @@ const COPY: Record<CelebrationKind, { title: string; body: string }> = {
 };
 
 /**
- * Celebrates a finished micro-set or the daily goal. The modal closes itself
- * after any action and after Escape. It calls `onDismiss` for Escape.
+ * Calm milestone dialog for a finished micro-set or daily goal.
+ * Closes after any action, backdrop click, or Escape (calling `onDismiss`).
  */
 export function CelebrationModal({
   kind,
@@ -55,48 +58,12 @@ export function CelebrationModal({
   }
   const open = kind !== null && closedKind !== kind;
 
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const previouslyFocused = document.activeElement as HTMLElement | null;
-    dialogRef.current?.focus();
-    return () => {
-      previouslyFocused?.focus?.();
-    };
-  }, [open]);
+  const handleDismiss = useCallback(() => {
+    setClosedKind(kind);
+    onDismiss();
+  }, [kind, onDismiss]);
 
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
-        setClosedKind(kind);
-        onDismiss();
-        return;
-      }
-      if (event.key === 'Tab' && dialogRef.current) {
-        const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-        );
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        if (!first || !last) return;
-        if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) {
-          event.preventDefault();
-          last.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first.focus();
-        }
-      }
-    }
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [open, kind, onDismiss]);
+  useDialog({ isOpen: open, onClose: handleDismiss, dialogRef });
 
   if (!open || kind === null) {
     return null;
@@ -106,7 +73,14 @@ export function CelebrationModal({
   const continueLabel = kind === 'set' ? 'Start next set' : `Do ${bonusCount} bonus reels`;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-4 sm:items-center">
+    <div
+      className={`${SCRIM} flex items-end justify-center p-4 sm:items-center`}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) {
+          handleDismiss();
+        }
+      }}
+    >
       <div
         ref={dialogRef}
         role="dialog"
@@ -114,40 +88,62 @@ export function CelebrationModal({
         aria-labelledby={titleId}
         aria-describedby={bodyId}
         tabIndex={-1}
-        className="w-full max-w-sm space-y-4 rounded-2xl bg-zinc-900 p-6 text-zinc-100 shadow-xl outline-none"
+        className="w-full max-w-[340px] space-y-5 rounded-xl border border-line bg-surface px-6 pb-5 pt-7 text-fg shadow-float outline-none motion-safe:animate-rise-in"
       >
-        <div className="space-y-1">
-          <h2 id={titleId} className="text-xl font-semibold tracking-tight">
+        <div className="relative mx-auto size-14">
+          <svg viewBox="0 0 56 56" className="size-14 -rotate-90" aria-hidden="true">
+            <circle cx="28" cy="28" r="24" fill="none" strokeWidth="2.5" className="stroke-line-strong" />
+            <circle
+              cx="28"
+              cy="28"
+              r="24"
+              fill="none"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeDasharray="151"
+              className="stroke-accent motion-safe:animate-ring-draw"
+            />
+          </svg>
+          <Check
+            aria-hidden="true"
+            className="absolute inset-0 m-auto size-5 text-accent-text motion-safe:animate-fade-in [animation-delay:380ms]"
+          />
+        </div>
+
+        <div className="space-y-1.5 text-center">
+          <h2 id={titleId} className="text-xl font-semibold tracking-tight text-fg">
             {copy.title}
           </h2>
-          <p id={bodyId} className="text-sm text-zinc-400">
+          <p id={bodyId} className="text-sm leading-relaxed text-fg-3">
             {copy.body}
           </p>
         </div>
 
-        <dl className="grid grid-cols-3 gap-2 text-center">
-          <div className="rounded-lg bg-zinc-800 p-2">
-            <dt className="text-xs text-zinc-400">XP</dt>
-            <dd className="font-semibold text-emerald-300">{`+${xpEarned} XP`}</dd>
+        <dl className="grid grid-cols-3 divide-x divide-line border-y border-line py-3 text-center">
+          <div className="px-1">
+            <dt className="eyebrow">Earned</dt>
+            <dd className="mt-1 text-sm font-semibold tabular-nums text-accent-text">{`+${xpEarned} XP`}</dd>
           </div>
-          <div className="rounded-lg bg-zinc-800 p-2">
-            <dt className="text-xs text-zinc-400">Streak</dt>
-            <dd className="font-semibold text-amber-300">{`${streakDays}-day streak`}</dd>
+          <div className="px-1">
+            <dt className="eyebrow">Streak</dt>
+            <dd className="mt-1 text-sm font-semibold tabular-nums text-tone-streak">{`${streakDays}-day streak`}</dd>
           </div>
-          <div className="rounded-lg bg-zinc-800 p-2">
-            <dt className="text-xs text-zinc-400">Today</dt>
-            <dd className="font-semibold">{`${todayCompletedCount} / ${todayTargetCount} reels`}</dd>
+          <div className="px-1">
+            <dt className="eyebrow">Today</dt>
+            <dd className="mt-1 text-sm font-semibold tabular-nums text-fg">
+              {`${todayCompletedCount} / ${todayTargetCount} reels`}
+            </dd>
           </div>
         </dl>
 
-        <div className="flex flex-col gap-2 sm:flex-row-reverse">
+        <div className="flex flex-col gap-2">
           <button
             type="button"
             onClick={() => {
               setClosedKind(kind);
               onContinueBonus();
             }}
-            className="flex-1 rounded-lg bg-emerald-500 px-4 py-2 font-semibold text-zinc-950 hover:bg-emerald-400"
+            className={`${BTN_PRIMARY} h-10 w-full`}
           >
             {continueLabel}
           </button>
@@ -157,7 +153,7 @@ export function CelebrationModal({
               setClosedKind(kind);
               onStopForToday();
             }}
-            className="flex-1 rounded-lg bg-zinc-800 px-4 py-2 font-medium text-zinc-200 hover:bg-zinc-700"
+            className={`${BTN_GHOST} h-9 w-full text-sm text-fg-3 hover:text-fg`}
           >
             Stop for today
           </button>
