@@ -12,6 +12,7 @@ import type { CourseImportJob } from '@focusreels/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createCourseRouter } from '../../server/courses';
+import { createJobStore } from '../../server/courses/jobs';
 import { analyzeWindow, planWindows, type CourseAnalyzer } from '../../server/courses/outline';
 import { CourseFramesUnsupportedError } from '../../server/courses/visual-context';
 
@@ -506,6 +507,11 @@ describe('course import jobs', () => {
     const second = createCourseRouter(options);
     const id = await start(first);
     const initial = await waitForJob(first, id);
+    const store = createJobStore(directory);
+    // Ready is saved before the import worker releases the write claim.
+    await vi.waitFor(async () => {
+      expect((await store.withClaim(id, async () => undefined)).status).toBe('claimed');
+    });
     const captions = (text: string) => ({
       videoId: firstId, text: `WEBVTT\n\n00:00.000 --> 00:01.000\n${text}`
     });
