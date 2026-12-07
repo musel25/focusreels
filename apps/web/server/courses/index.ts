@@ -9,6 +9,7 @@ import { createJobStore, newJob, publicJob, queueJob, runImport, type CourseJobR
 import { parseCaptionFile, type CourseAnalyzer } from './outline';
 import { createSourceReader, parseCourseSource } from './sources';
 import { MAX_VISUAL_IMPORT_BODY_BYTES, parseCourseVisualInput } from './visual-context';
+import type { LoadCourseStoryboard } from './youtube-storyboard';
 
 export interface CourseRouterOptions {
   fetchImpl?: typeof fetch;
@@ -16,6 +17,7 @@ export interface CourseRouterOptions {
   youtubeApiKey?: string;
   allowLocalCaptions?: boolean;
   allowLocalVisualContext?: boolean;
+  loadStoryboard?: LoadCourseStoryboard;
   analyze?: CourseAnalyzer;
 }
 
@@ -45,7 +47,8 @@ export function createCourseRouter(options: CourseRouterOptions = {}) {
       try {
         await store.withClaim(id, async record => {
           if (isPending(record.job.status)) {
-            await runImport(record, reader, options.analyze, () => store.save(record), visualInputs.get(id));
+            await runImport(record, reader, options.analyze, () => store.save(record), visualInputs.get(id),
+              options.loadStoryboard);
           }
         });
       } catch {

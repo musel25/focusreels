@@ -17,6 +17,7 @@ export interface WindowResult {
   lessons: CourseLesson[];
   basic: boolean;
   visualFramesUsed?: number;
+  storyboardFramesSupplied?: number;
 }
 
 export type CourseAnalyzer = (prompt: string, responseSchema: Record<string, unknown>, frames?: readonly CourseFrame[]) => Promise<string>;

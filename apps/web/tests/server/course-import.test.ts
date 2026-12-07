@@ -12,6 +12,7 @@ import type { CourseImportJob } from '@focusreels/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createCourseRouter } from '../../server/courses';
+import { createJobStore } from '../../server/courses/jobs';
 import { analyzeWindow, planWindows, type CourseAnalyzer } from '../../server/courses/outline';
 import { CourseFramesUnsupportedError } from '../../server/courses/visual-context';
 
@@ -143,6 +144,36 @@ describe('course import jobs', () => {
     directory = await mkdtemp(join(tmpdir(), 'focusreels-courses-'));
   });
   afterEach(() => rm(directory, { recursive: true, force: true }));
+
+  it('uses storyboard stills for a link-only job and saves their counts without the images', async () => {
+    const frames = [{ timeSec: 300, imageDataUrl: jpeg }];
+    const sample = vi.fn().mockResolvedValue(frames);
+    const loadStoryboard = vi.fn().mockResolvedValue(sample);
+    const analyze = vi.fn<CourseAnalyzer>().mockResolvedValue(outline('Read the diagram', [0, 300]));
+    const fetchImpl: typeof fetch = async (input) => String(input) === timedtextUrl
+      ? new Response('') : watchResponse('Diagrams', 600);
+    const app = createCourseRouter({ directory, fetchImpl, allowLocalCaptions: true, analyze, loadStoryboard });
+
+    const id = await start(app, `https://youtu.be/${firstId}?t=27`);
+    const job = await waitForJob(app, id);
+    expect(job.outline?.visualEvidence).toEqual({ supplied: 1, used: 1 });
+    expect(loadStoryboard).toHaveBeenCalledWith(expect.objectContaining({ videoId: firstId }));
+    expect(analyze.mock.calls[0]?.[2]).toEqual(frames);
+    expect(await readFile(join(directory, `${id}.json`), 'utf8')).not.toContain(jpeg);
+  });
+
+  it('uses captions if no storyboard is available', async () => {
+    const loadStoryboard = vi.fn().mockResolvedValue(undefined);
+    const analyze = vi.fn<CourseAnalyzer>().mockResolvedValue(outline('Read the captions', [0, 310]));
+    const fetchImpl: typeof fetch = async (input) => String(input) === timedtextUrl
+      ? new Response('<text start="310" dur="8">Start the demonstration.</text>') : watchResponse('Diagrams', 600);
+    const app = createCourseRouter({ directory, fetchImpl, allowLocalCaptions: true, analyze, loadStoryboard });
+
+    const job = await waitForJob(app, await start(app));
+    expect(job.outline?.modules[0]?.title).toBe('Read the captions');
+    expect(job.outline?.visualEvidence).toBeUndefined();
+    expect(analyze.mock.calls[0]?.[2]).toBeUndefined();
+  });
 
   it('keeps frame imports local and rejects non-JPEG URLs', async () => {
     const visualContext = { durationSec: 600, frames: [{ timeSec: 300, imageDataUrl: jpeg }] };
@@ -476,6 +507,11 @@ describe('course import jobs', () => {
     const second = createCourseRouter(options);
     const id = await start(first);
     const initial = await waitForJob(first, id);
+    const store = createJobStore(directory);
+    // Ready is saved before the import worker releases the write claim.
+    await vi.waitFor(async () => {
+      expect((await store.withClaim(id, async () => undefined)).status).toBe('claimed');
+    });
     const captions = (text: string) => ({
       videoId: firstId, text: `WEBVTT\n\n00:00.000 --> 00:01.000\n${text}`
     });

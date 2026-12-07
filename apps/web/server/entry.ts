@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { callAIProvider } from './ai-proxy';
 import { createChatGptProvider, isLocalChatGptRequest } from './chatgpt';
 import { createCourseRouter, type CourseRouterOptions } from './courses';
+import { loadYouTubeStoryboard } from './courses/youtube-storyboard';
 import { createApp } from './index';
 
 const port = Number(process.env.PORT ?? 8787);
@@ -44,6 +45,7 @@ app.route('/api/courses', createCourseRouter({
   youtubeApiKey: process.env.YOUTUBE_DATA_API_KEY,
   allowLocalCaptions: local,
   allowLocalVisualContext: Boolean(chatGpt),
+  loadStoryboard: chatGpt && process.env.FOCUSREELS_COURSE_STORYBOARDS === '1' ? loadYouTubeStoryboard : undefined,
   analyze
 }));
 
