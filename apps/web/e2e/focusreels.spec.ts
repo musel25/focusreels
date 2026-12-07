@@ -279,7 +279,7 @@ test.describe('Journey 1: demo tutorial and reels flow', () => {
       await expect(progress.getByText(`Reel ${done + 1} / ${DEMO_REEL_COUNT}`, { exact: true })).toBeVisible();
       await expect(progress.getByText(`${done * 10} XP`, { exact: true })).toBeVisible();
     }
-    await expect(reelsFeed(page).getByText('4 of 15 done', { exact: true })).toBeVisible();
+    await expect(progress.getByText('4 / 15 reels', { exact: true })).toBeVisible();
     await expect(page.getByRole('dialog')).toHaveCount(0);
 
     // The fifth reel completes the daily goal. The goal takes priority over the set message.
@@ -492,11 +492,17 @@ test.describe('Journey 3: study planner and watch modes', () => {
 // -----------------------------------------------------------------------------
 
 test.describe('Journey 4: import and AI relevance filter', () => {
-  test('imports a URL, configures AI settings, and applies the AI reels', async ({ page }) => {
+  test('imports a URL with live preview, configures AI settings, and applies the AI reels', async ({ page }) => {
     const api = await mockApi(page);
     await openApp(page);
 
-    await importFromLibrary(page, IMPORT_URL);
+    await selectTab(page, 'Library');
+    const form = page.getByRole('form', { name: 'Import a YouTube tutorial' });
+    await form.getByLabel('YouTube video link', { exact: true }).fill(IMPORT_URL);
+    // Live metadata preview populates automatically after URL entry and is reused on submit.
+    await expect(form.getByRole('status')).toHaveText(/Preview: 5 reels \(60s each\)/);
+    await form.getByRole('button', { name: 'Import tutorial', exact: true }).click();
+
     await expect(header(page).getByText(IMPORT_TITLE, { exact: true })).toBeVisible();
     await expect(page.getByRole('tab', { name: 'Watch', exact: true })).toHaveAttribute('aria-selected', 'true');
     await expect(progressPanel(page).getByText(/^Reel 1 \/ \d+$/)).toBeVisible();
@@ -669,7 +675,8 @@ test.describe('Journey 6: desktop Shorts theater stage', () => {
     await expect(fillerRegion).toBeVisible();
     await expect(fillerRegion).toHaveAttribute('data-position', 'top');
 
-    // Verify filler speed stepper right on the filler overlay bar.
+    // Hover the filler video to reveal its quiet overlay controls, then verify the speed stepper.
+    await fillerRegion.hover();
     await fillerRegion.getByRole('button', { name: 'Faster filler' }).click();
     await expect(fillerRegion.getByRole('button', { name: 'Reset filler speed' })).toHaveText('1.25x');
 
@@ -686,6 +693,24 @@ test.describe('Journey 6: desktop Shorts theater stage', () => {
     ).toBeLessThanOrEqual(1);
     expect(videoWithFillerBox!.width, 'tutorial video stays wide even with filler on').toBeGreaterThanOrEqual(900);
     expect(stageBox!.y + stageBox!.height, 'split-screen stage fits comfortably in viewport').toBeLessThanOrEqual(900);
+  });
+
+  test('keeps the video stage and utility bar above the fold on 1280x720 laptops', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openApp(page);
+    await loadDemo(page);
+
+    const videoStage = page.getByTestId('video-stage');
+    const utilityControl = reelsFeed(page).getByRole('button', { name: 'More options', exact: true });
+    await expect(videoStage).toBeVisible();
+    await expect(utilityControl).toBeVisible();
+
+    const videoBox = await videoStage.boundingBox();
+    const utilityBox = await utilityControl.boundingBox();
+    expect(videoBox).not.toBeNull();
+    expect(utilityBox).not.toBeNull();
+    expect(videoBox!.width, 'video dominates 1280px width').toBeGreaterThanOrEqual(900);
+    expect(utilityBox!.y + utilityBox!.height, 'utility bar fits inside 720px height').toBeLessThanOrEqual(720);
   });
 });
 
@@ -708,7 +733,8 @@ test.describe('Journey 7: re-split and topic-based segmentation', () => {
 
     await expect(progressPanel(page).getByText('30 XP', { exact: true })).toBeVisible();
 
-    // Open Re-split from the Watch utility bar.
+    // Open Re-split from the Watch More options popover.
+    await reelsFeed(page).getByRole('button', { name: 'More options', exact: true }).click();
     await reelsFeed(page).getByRole('button', { name: 'Re-split', exact: true }).click();
     const resplitForm = page.getByRole('form', { name: 'Reel split & topics' });
     await expect(resplitForm).toBeVisible();
@@ -724,10 +750,11 @@ test.describe('Journey 7: re-split and topic-based segmentation', () => {
     await page.getByRole('tab', { name: 'Watch' }).click();
     await expect(progressPanel(page).getByText('30 XP', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Bookmarks (1)' })).toBeVisible();
-    await expect(reelsFeed(page).getByText(/Reel \d+ of 8/)).toBeVisible();
-    await expect(reelsFeed(page).getByText(/1 of 8 done/)).toBeVisible();
+    await expect(progressPanel(page).getByText(/Reel \d+ \/ 8/)).toBeVisible();
+    await expect(progressPanel(page).getByText('1 / 8 reels', { exact: true })).toBeVisible();
 
     // Switch to Topics (concepts) mode and verify it applies cleanly.
+    await reelsFeed(page).getByRole('button', { name: 'More options', exact: true }).click();
     await reelsFeed(page).getByRole('button', { name: 'Re-split', exact: true }).click();
     await resplitForm.getByText('Topics (concepts)', { exact: true }).click();
     await resplitForm.getByRole('button', { name: 'Apply new split' }).click();

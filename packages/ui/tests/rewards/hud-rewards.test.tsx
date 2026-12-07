@@ -7,6 +7,7 @@ import type { DailyActivity, ReelSegment, StepBookmark } from '@focusreels/core'
 import { ProgressHud, type ProgressHudProps } from '../../src/hud/index.js';
 import {
   ActivityHeatmap,
+  BookmarksDialog,
   BookmarksDrawer,
   CelebrationModal,
   playChime,
@@ -68,9 +69,19 @@ describe('ProgressHud', () => {
     expect(screen.getByText('3 left in set')).toBeInTheDocument();
   });
 
-  it('starts a fresh set when a set has just been completed', () => {
-    render(<ProgressHud {...hudProps} totalCompletedCount={5} />);
-    expect(screen.getByText('5 left in set')).toBeInTheDocument();
+  it('fills all pips and displays Set complete when a set has just been finished', () => {
+    const { rerender } = render(<ProgressHud {...hudProps} totalCompletedCount={5} />);
+    expect(screen.getByText('Set complete')).toBeInTheDocument();
+    const pips = screen.getAllByTestId('set-pip');
+    expect(pips).toHaveLength(5);
+    for (const pip of pips) {
+      expect(pip).toHaveAttribute('data-filled', 'true');
+    }
+
+    rerender(<ProgressHud {...hudProps} totalCompletedCount={6} />);
+    expect(screen.getByText('4 left in set')).toBeInTheDocument();
+    expect(screen.getAllByTestId('set-pip')[0]).toHaveAttribute('data-filled', 'true');
+    expect(screen.getAllByTestId('set-pip')[1]).toHaveAttribute('data-filled', 'false');
   });
 
   it('shows the full tutorial count, percent, and remaining minutes', () => {
@@ -153,7 +164,20 @@ class FakeAudioContext {
 
   createGain() {
     return {
-      gain: { setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
+      gain: {
+        setValueAtTime: vi.fn(),
+        exponentialRampToValueAtTime: vi.fn(),
+        setTargetAtTime: vi.fn()
+      },
+      connect: vi.fn()
+    };
+  }
+
+  createBiquadFilter() {
+    return {
+      type: 'lowpass',
+      frequency: { setValueAtTime: vi.fn() },
+      Q: { setValueAtTime: vi.fn() },
       connect: vi.fn()
     };
   }
@@ -362,10 +386,10 @@ describe('ActivityHeatmap', () => {
   it('scales cell levels to the busiest day in the window', () => {
     render(<ActivityHeatmap activityLog={activityLog} todayIso={TODAY} />);
 
-    expect(screen.getByRole('img', { name: '2026-12-05: 12 reels' })).toHaveClass('bg-emerald-300');
+    expect(screen.getByRole('img', { name: '2026-12-05: 12 reels' })).toHaveClass('bg-accent/90');
     // 4 of 12 scales to level 2.
-    expect(screen.getByRole('img', { name: '2026-12-03: 4 reels' })).toHaveClass('bg-emerald-700');
-    expect(screen.getByRole('img', { name: '2026-12-01: 0 reels' })).toHaveClass('bg-zinc-800');
+    expect(screen.getByRole('img', { name: '2026-12-03: 4 reels' })).toHaveClass('bg-accent/42');
+    expect(screen.getByRole('img', { name: '2026-12-01: 0 reels' })).toHaveClass('bg-raised');
   });
 
   it('shows current streak, best streak, and total reels', () => {
@@ -496,11 +520,16 @@ describe('BookmarksDrawer', () => {
     expect(onJump).toHaveBeenCalledWith(expect.objectContaining({ id: 'bm-a', timestampSec: 90 }));
   });
 
-  it('deletes a bookmark and shows the empty state when none remain', async () => {
+  it('deletes a bookmark after inline confirmation and shows the empty state when none remain', async () => {
     const user = userEvent.setup();
     render(<DrawerHarness initial={[bookmark('bm-a', 90, 'Checkpoint')]} />);
 
     await user.click(screen.getByRole('button', { name: 'Delete bookmark Checkpoint' }));
+    expect(
+      screen.getByRole('button', { name: 'Jump to Checkpoint at 1:30' })
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Confirm delete bookmark Checkpoint' }));
 
     expect(
       screen.queryByRole('button', { name: 'Jump to Checkpoint at 1:30' })
@@ -520,6 +549,91 @@ describe('BookmarksDrawer', () => {
     expect(onJump).toHaveBeenCalledWith(expect.objectContaining({ timestampSec: 65 }));
 
     await user.click(screen.getByRole('button', { name: 'Delete bookmark Intro to hooks' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm delete bookmark Intro to hooks' }));
     expect(screen.getByText('Saved steps (0)')).toBeInTheDocument();
+  });
+
+  it('keeps BookmarksDialog open and traps Tab after Escape with an unsaved note draft', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(
+      <div>
+        <button type="button">Outside button</button>
+        <BookmarksDialog
+          isOpen
+          onClose={onClose}
+          bookmarks={[]}
+          activeReel={activeReel}
+          currentTimeSec={65}
+          onAddBookmark={vi.fn()}
+          onJumpToBookmark={vi.fn()}
+          onDeleteBookmark={vi.fn()}
+        />
+      </div>
+    );
+
+    const dialog = screen.getByRole('dialog', { name: 'Saved bookmarks' });
+    const noteBox = within(dialog).getByRole('textbox', { name: 'Note' });
+    await user.type(noteBox, ' extra unsaved thought');
+    await user.keyboard('{Escape}');
+
+    expect(onClose).not.toHaveBeenCalled();
+    expect(dialog).toBeInTheDocument();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    await user.tab();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    await user.tab();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
+  it('closes only the topmost dialog when Escape is pressed with nested dialogs open', async () => {
+    const user = userEvent.setup();
+    const onCloseBookmarks = vi.fn();
+    const onDismissCelebration = vi.fn();
+
+    function NestedHarness() {
+      const [celebrationKind, setCelebrationKind] = useState<'set' | null>('set');
+      return (
+        <>
+          <BookmarksDialog
+            isOpen
+            onClose={onCloseBookmarks}
+            bookmarks={[]}
+            activeReel={activeReel}
+            currentTimeSec={65}
+            onAddBookmark={vi.fn()}
+            onJumpToBookmark={vi.fn()}
+            onDeleteBookmark={vi.fn()}
+          />
+          <CelebrationModal
+            kind={celebrationKind}
+            xpEarned={25}
+            streakDays={3}
+            todayCompletedCount={5}
+            todayTargetCount={5}
+            onStopForToday={vi.fn()}
+            onContinueBonus={vi.fn()}
+            onDismiss={() => {
+              onDismissCelebration();
+              setCelebrationKind(null);
+            }}
+          />
+        </>
+      );
+    }
+
+    render(<NestedHarness />);
+    expect(screen.getByRole('dialog', { name: 'Set complete' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Saved bookmarks' })).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    expect(onDismissCelebration).toHaveBeenCalledTimes(1);
+    expect(onCloseBookmarks).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog', { name: 'Set complete' })).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Saved bookmarks' })).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    expect(onCloseBookmarks).toHaveBeenCalledTimes(1);
   });
 });

@@ -190,28 +190,29 @@ describe('ReelsFeed player lifecycle', () => {
 });
 
 describe('ReelsFeed display', () => {
-  it('shows the active reel title, summary, relevance badge, timestamp range and progress', () => {
+  it('shows the active reel title, summary, relevance badge, timestamp range and done control', () => {
     renderFeed({ currentReelIndex: 1, completedReelIds: ['reel-0'] });
 
     expect(screen.getByRole('heading', { level: 2, name: 'Filler break' })).toBeInTheDocument();
     expect(screen.getByText('Summary for Filler break')).toBeInTheDocument();
     expect(screen.getByText('Filler', { selector: 'span' })).toBeInTheDocument();
     expect(screen.getByText('1:00 – 2:00')).toBeInTheDocument();
-    expect(screen.getByText('Reel 2 of 3')).toBeInTheDocument();
-    expect(screen.getByText('1 of 3 done')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mark done' })).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('shows previous and upcoming reels in the rail and selects one when clicked', () => {
+  it('opens the Reels popover to show all reels and selects one when clicked', () => {
     const { props } = renderFeed({ currentReelIndex: 1 });
 
-    const previous = screen.getByRole('button', { name: /Core intro/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Reels' }));
     const upcoming = screen.getByRole('button', { name: /Worked example/ });
-    expect(previous).toBeInTheDocument();
     expect(upcoming).toBeInTheDocument();
 
     fireEvent.click(upcoming);
     expect(props.onSelectReel).toHaveBeenCalledWith(2);
 
+    fireEvent.click(screen.getByRole('button', { name: 'Reels' }));
+    const previous = screen.getByRole('button', { name: /Core intro/ });
+    expect(previous).toBeInTheDocument();
     fireEvent.click(previous);
     expect(props.onSelectReel).toHaveBeenCalledWith(0);
   });
@@ -411,14 +412,18 @@ describe('ReelsFeed controls', () => {
     expect(last.props.onSelectReel).toHaveBeenCalledWith(1);
   });
 
-  it('changes watch mode and end behavior through their select controls', () => {
+  it('changes watch mode directly and end behavior through the More options popover', () => {
     const { props } = renderFeed();
 
     fireEvent.change(screen.getByRole('combobox', { name: 'Watch mode' }), { target: { value: 'smart-speed' } });
     expect(props.onChangeWatchMode).toHaveBeenCalledWith('smart-speed');
 
+    fireEvent.click(screen.getByRole('button', { name: 'More options' }));
     fireEvent.change(screen.getByRole('combobox', { name: 'When a reel ends' }), { target: { value: 'loop' } });
     expect(props.onChangeEndBehavior).toHaveBeenCalledWith('loop');
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('combobox', { name: 'When a reel ends' })).not.toBeInTheDocument();
   });
 
   it('toggles the filler panel from the Filler control', () => {
@@ -703,33 +708,45 @@ describe('ReelsFeed filler integration', () => {
     expect(stage.querySelectorAll('iframe')).toHaveLength(1);
   });
 
-  it('renders the filler iframe below the player when position is bottom and enabled', () => {
+  it('renders the filler iframe below the player inside shorts-stage when position is bottom and enabled', () => {
     renderFeed({ fillerPanel: { ...FILLER_OFF, enabled: true, position: 'bottom' } });
 
-    const rail = screen.getByRole('complementary', { name: 'Reel rail' });
-    expect(rail.querySelector('iframe')).toBeNull();
+    const stage = screen.getByTestId('shorts-stage');
+    const filler = screen.getByRole('region', { name: 'Filler video' });
+    expect(stage.contains(filler)).toBe(true);
+    expect(filler).toHaveAttribute('data-position', 'bottom');
     expect(document.querySelectorAll('iframe')).toHaveLength(1);
   });
 
   it('adjusts main video playback speed via stepper buttons and [ / ] keys and renders Fullscreen toggle', () => {
-    const onChangePlaybackRate = vi.fn();
-    const { player } = renderFeed({ playbackRate: 1, onChangePlaybackRate });
+    const originalFullscreenEnabled = Object.getOwnPropertyDescriptor(document, 'fullscreenEnabled');
+    Object.defineProperty(document, 'fullscreenEnabled', { value: true, configurable: true });
+    try {
+      const onChangePlaybackRate = vi.fn();
+      const { player } = renderFeed({ playbackRate: 1, onChangePlaybackRate });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Faster video' }));
-    expect(onChangePlaybackRate).toHaveBeenLastCalledWith(1.25);
+      fireEvent.click(screen.getByRole('button', { name: 'Faster video' }));
+      expect(onChangePlaybackRate).toHaveBeenLastCalledWith(1.25);
 
-    fireEvent.keyDown(window, { key: '[' });
-    expect(onChangePlaybackRate).toHaveBeenLastCalledWith(0.75);
+      fireEvent.keyDown(window, { key: '[' });
+      expect(onChangePlaybackRate).toHaveBeenLastCalledWith(0.75);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Reset video speed' }));
-    expect(onChangePlaybackRate).toHaveBeenLastCalledWith(1);
+      fireEvent.click(screen.getByRole('button', { name: 'Reset video speed' }));
+      expect(onChangePlaybackRate).toHaveBeenLastCalledWith(1);
 
-    const requestFullscreen = vi.fn().mockRejectedValue(new Error('blocked'));
-    const stage = screen.getByTestId('shorts-stage');
-    Object.defineProperty(stage, 'requestFullscreen', { value: requestFullscreen, configurable: true });
-    fireEvent.click(screen.getByRole('button', { name: 'Fullscreen' }));
-    expect(requestFullscreen).toHaveBeenCalledTimes(1);
-    expect(player.getSnapshot().playbackRate).toBe(1);
+      const requestFullscreen = vi.fn().mockRejectedValue(new Error('blocked'));
+      const stage = screen.getByTestId('shorts-stage');
+      Object.defineProperty(stage, 'requestFullscreen', { value: requestFullscreen, configurable: true });
+      fireEvent.click(screen.getByRole('button', { name: 'Fullscreen' }));
+      expect(requestFullscreen).toHaveBeenCalledTimes(1);
+      expect(player.getSnapshot().playbackRate).toBe(1);
+    } finally {
+      if (originalFullscreenEnabled) {
+        Object.defineProperty(document, 'fullscreenEnabled', originalFullscreenEnabled);
+      } else {
+        delete (document as unknown as Record<string, unknown>).fullscreenEnabled;
+      }
+    }
   });
 
   it('clamps speed steps cleanly at 0.5x and 2x and steps off-grid rates to the nearest neighbor', () => {

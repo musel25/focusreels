@@ -1,5 +1,17 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useId, useRef, useState, type FormEvent } from 'react';
+import { X } from 'lucide-react';
 import type { AIProviderConfig, AppSettings } from '@focusreels/core';
+import {
+  ALERT_TEXT,
+  BTN_GHOST,
+  BTN_PRIMARY,
+  BTN_SECONDARY,
+  CHOICE_CHIP,
+  FIELD,
+  FIELD_LABEL,
+  SCRIM
+} from '../primitives/controls.js';
+import { useDialog } from '../primitives/useDialog.js';
 
 export interface AISettingsModalProps {
   isOpen: boolean;
@@ -25,12 +37,6 @@ const BASE_URL_PLACEHOLDERS: Partial<Record<ProviderId, string>> = {
 const SPEED_OPTIONS = [1.5, 2.0, 2.5, 3.0] as const;
 
 const SESSION_KEY_NOTE = 'API keys stay in memory for this session and are never saved to localStorage.';
-
-const inputClass =
-  'w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400';
-const labelClass = 'mb-1 block text-sm font-medium text-zinc-300';
-const choiceClass =
-  'cursor-pointer rounded-full border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 has-[:checked]:border-sky-400 has-[:checked]:bg-sky-500/15 has-[:checked]:text-sky-200 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-sky-400';
 
 /**
  * Settings dialog for the AI provider, filler playback speed, and sound.
@@ -65,40 +71,7 @@ function AISettingsDialog({ settings, onSave, onClose }: DialogProps) {
   const [urlError, setUrlError] = useState<string | null>(null);
   const baseUrlErrorId = `${baseId}-base-url-error`;
 
-  // Move focus into the dialog on open, and return it to the opener on close.
-  useEffect(() => {
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    dialogRef.current?.focus();
-    return () => {
-      opener?.focus();
-    };
-  }, []);
-
-  useEffect(() => {
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
-        onClose();
-        return;
-      }
-      if (event.key === 'Tab' && dialogRef.current) {
-        const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-        );
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        if (!first || !last) return;
-        if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) {
-          event.preventDefault();
-          last.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first.focus();
-        }
-      }
-    }
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  useDialog({ isOpen: true, onClose, dialogRef });
 
   const showBaseUrl = provider === 'openai-compatible' || provider === 'ollama';
   const showModelAndKey = provider !== 'none';
@@ -134,7 +107,7 @@ function AISettingsDialog({ settings, onSave, onClose }: DialogProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      className={`${SCRIM} flex items-end justify-center p-0 sm:items-center sm:p-4`}
       onClick={(event) => {
         if (event.target === event.currentTarget) {
           onClose();
@@ -147,136 +120,139 @@ function AISettingsDialog({ settings, onSave, onClose }: DialogProps) {
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-zinc-800 bg-zinc-900 p-6 text-zinc-100 shadow-2xl focus:outline-none"
+        className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-xl border border-line bg-surface text-fg shadow-float outline-none motion-safe:animate-rise-in sm:rounded-xl"
       >
-        <form onSubmit={handleSubmit} noValidate className="space-y-5">
-          <h2 id={titleId} className="text-lg font-semibold">
+        <div className="flex items-center justify-between border-b border-line px-6 py-4">
+          <h2 id={titleId} className="text-base font-semibold tracking-tight text-fg">
             AI settings
           </h2>
+          <button type="button" aria-label="Close" onClick={onClose} className={BTN_GHOST}>
+            <X aria-hidden="true" className="size-4" />
+          </button>
+        </div>
 
-          <div>
-            <label htmlFor={providerId} className={labelClass}>
-              AI provider
-            </label>
-            <select
-              id={providerId}
-              value={provider}
-              onChange={(event) => setProvider(event.target.value as ProviderId)}
-              className={inputClass}
-            >
-              {PROVIDER_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {showBaseUrl ? (
+        <form onSubmit={handleSubmit} noValidate className="flex min-h-0 flex-1 flex-col">
+          <div className="space-y-5 overflow-y-auto px-6 py-5">
             <div>
-              <label htmlFor={baseUrlId} className={labelClass}>
-                Base URL
+              <label htmlFor={providerId} className={FIELD_LABEL}>
+                AI provider
               </label>
-              <input
-                id={baseUrlId}
-                type="url"
-                autoComplete="off"
-                placeholder={BASE_URL_PLACEHOLDERS[provider]}
-                value={baseUrl}
-                aria-invalid={urlError ? 'true' : undefined}
-                aria-describedby={urlError ? baseUrlErrorId : undefined}
-                onChange={(event) => {
-                  setBaseUrl(event.target.value);
-                  setUrlError(null);
-                }}
-                className={inputClass}
-              />
-              {urlError ? (
-                <p id={baseUrlErrorId} role="alert" className="mt-1 text-xs text-red-400">
-                  {urlError}
-                </p>
-              ) : null}
+              <select
+                id={providerId}
+                value={provider}
+                onChange={(event) => setProvider(event.target.value as ProviderId)}
+                className={FIELD}
+              >
+                {PROVIDER_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value} className="bg-surface text-fg">
+                    {option.label}
+                  </option>
+                ))}
+              </select>
             </div>
-          ) : null}
 
-          {showModelAndKey ? (
-            <>
+            {showBaseUrl ? (
               <div>
-                <label htmlFor={modelId} className={labelClass}>
-                  Model
+                <label htmlFor={baseUrlId} className={FIELD_LABEL}>
+                  Base URL
                 </label>
                 <input
-                  id={modelId}
-                  type="text"
+                  id={baseUrlId}
+                  type="url"
                   autoComplete="off"
-                  value={model}
-                  onChange={(event) => setModel(event.target.value)}
-                  className={inputClass}
+                  placeholder={BASE_URL_PLACEHOLDERS[provider]}
+                  value={baseUrl}
+                  aria-invalid={urlError ? 'true' : undefined}
+                  aria-describedby={urlError ? baseUrlErrorId : undefined}
+                  onChange={(event) => {
+                    setBaseUrl(event.target.value);
+                    setUrlError(null);
+                  }}
+                  className={FIELD}
                 />
+                {urlError ? (
+                  <p id={baseUrlErrorId} role="alert" className={`mt-1.5 ${ALERT_TEXT}`}>
+                    {urlError}
+                  </p>
+                ) : null}
               </div>
+            ) : null}
 
-              <div>
-                <label htmlFor={apiKeyId} className={labelClass}>
-                  API key (this session only)
-                </label>
-                <input
-                  id={apiKeyId}
-                  type="password"
-                  autoComplete="off"
-                  value={apiKey}
-                  onChange={(event) => setApiKey(event.target.value)}
-                  className={inputClass}
-                />
-                <p className="mt-1 text-xs text-zinc-400">{SESSION_KEY_NOTE}</p>
-              </div>
-            </>
-          ) : null}
-
-          <fieldset>
-            <legend className={labelClass}>Filler playback speed</legend>
-            <div className="flex flex-wrap gap-2">
-              {SPEED_OPTIONS.map((rate) => (
-                <label key={rate} className={choiceClass}>
+            {showModelAndKey ? (
+              <>
+                <div>
+                  <label htmlFor={modelId} className={FIELD_LABEL}>
+                    Model
+                  </label>
                   <input
-                    type="radio"
-                    name={`${baseId}-speed`}
-                    value={rate.toFixed(1)}
-                    checked={fillerRate === rate}
-                    onChange={() => setFillerRate(rate)}
-                    className="sr-only"
+                    id={modelId}
+                    type="text"
+                    autoComplete="off"
+                    value={model}
+                    onChange={(event) => setModel(event.target.value)}
+                    className={FIELD}
                   />
-                  {`${rate.toFixed(1)}x`}
-                </label>
-              ))}
-            </div>
-          </fieldset>
+                </div>
 
-          <div className="flex items-center justify-between gap-3">
-            <label htmlFor={soundId} className="text-sm font-medium text-zinc-300">
-              Reel sound
-            </label>
-            <input
-              id={soundId}
-              type="checkbox"
-              role="switch"
-              checked={soundOn}
-              onChange={(event) => setSoundOn(event.target.checked)}
-              className="h-5 w-9 accent-sky-400"
-            />
+                <div>
+                  <label htmlFor={apiKeyId} className={FIELD_LABEL}>
+                    API key (this session only)
+                  </label>
+                  <input
+                    id={apiKeyId}
+                    type="password"
+                    autoComplete="off"
+                    value={apiKey}
+                    onChange={(event) => setApiKey(event.target.value)}
+                    className={FIELD}
+                  />
+                  <p className="mt-1.5 text-xs text-fg-3">{SESSION_KEY_NOTE}</p>
+                </div>
+              </>
+            ) : null}
+
+            <fieldset className="border-t border-line pt-4">
+              <legend className={FIELD_LABEL}>Filler playback speed</legend>
+              <div className="mt-1.5 flex flex-wrap gap-2">
+                {SPEED_OPTIONS.map((rate) => (
+                  <label key={rate} className={CHOICE_CHIP}>
+                    <input
+                      type="radio"
+                      name={`${baseId}-speed`}
+                      value={rate.toFixed(1)}
+                      checked={fillerRate === rate}
+                      onChange={() => setFillerRate(rate)}
+                      className="sr-only"
+                    />
+                    <span className="tabular-nums">{`${rate.toFixed(1)}x`}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+
+            <div className="flex items-center justify-between gap-3 border-t border-line pt-4">
+              <label htmlFor={soundId} className="cursor-pointer text-sm font-medium text-fg-2">
+                Reel sound
+              </label>
+              <label className="relative inline-flex cursor-pointer items-center">
+                <input
+                  id={soundId}
+                  type="checkbox"
+                  role="switch"
+                  checked={soundOn}
+                  onChange={(event) => setSoundOn(event.target.checked)}
+                  className="peer sr-only"
+                />
+                <span className="relative h-5 w-9 rounded-full border border-line-strong bg-sunken transition-colors duration-150 peer-checked:border-accent/60 peer-checked:bg-accent-soft peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus after:absolute after:left-0.5 after:top-0.5 after:size-3.5 after:rounded-full after:bg-fg-2 after:transition-transform after:duration-150 motion-reduce:after:transition-none peer-checked:after:translate-x-4 peer-checked:after:bg-accent-text" />
+              </label>
+            </div>
           </div>
 
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg border border-zinc-700 px-4 py-2 text-sm font-medium text-zinc-200 hover:bg-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-            >
+          <div className="sticky bottom-0 flex justify-end gap-2 border-t border-line bg-surface px-6 py-4">
+            <button type="button" onClick={onClose} className={BTN_SECONDARY}>
               Cancel
             </button>
-            <button
-              type="submit"
-              className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-sky-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300"
-            >
+            <button type="submit" className={BTN_PRIMARY}>
               Save settings
             </button>
           </div>

@@ -1,20 +1,32 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type TouchEvent as ReactTouchEvent, type WheelEvent as ReactWheelEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type TouchEvent as ReactTouchEvent,
+  type WheelEvent as ReactWheelEvent
+} from 'react';
 import {
   Bookmark,
   Check,
   ChevronDown,
   ChevronUp,
+  ListVideo,
   Maximize2,
   Minimize2,
+  MoreHorizontal,
   Pause,
   Play,
+  Scissors,
   Sparkles,
   Volume2,
   VolumeX,
-  Wand2,
-  Zap
+  Wand2
 } from 'lucide-react';
 import {
+  DEFAULT_FILLER_PRESETS,
   formatTimestamp,
   getPlaybackRateForReel,
   type FillerPanelSettings,
@@ -25,6 +37,7 @@ import {
   type ReelSegment,
   type WatchMode
 } from '@focusreels/core';
+import { ALERT_TEXT, NOTICE_TEXT, TACTILE_PRESS } from '../primitives/controls.js';
 import { FillerVideoPanel } from './FillerVideoPanel.js';
 import { normalizePlaybackSpeed, PLAYBACK_SPEED_STEPS, stepPlaybackSpeed } from './speed.js';
 import { YouTubeIFramePlayerAdapter } from './youtube-iframe-adapter.js';
@@ -39,8 +52,9 @@ const WHEEL_THRESHOLD_PX = 30;
 const WHEEL_DEBOUNCE_MS = 450;
 const SWIPE_THRESHOLD_PX = 50;
 const HOLD_RATE = 2;
-const RAIL_BEFORE = 2;
-const RAIL_AFTER = 3;
+const OVERLAY_IDLE_MS = 2500;
+const SPEED_TOAST_MS = 900;
+const CENTER_FLASH_MS = 480;
 
 const INITIAL_SNAPSHOT: PlayerStateSnapshot = {
   isReady: false,
@@ -64,20 +78,27 @@ const END_BEHAVIOR_OPTIONS: ReadonlyArray<{ value: ReelEndBehavior; label: strin
 ];
 
 const RELEVANCE_BADGES: Record<RelevanceTag, { label: string; className: string }> = {
-  core: { label: 'Core', className: 'bg-emerald-500/15 text-emerald-300 ring-emerald-400/40' },
-  example: { label: 'Example', className: 'bg-sky-500/15 text-sky-300 ring-sky-400/40' },
-  filler: { label: 'Filler', className: 'bg-amber-500/15 text-amber-300 ring-amber-400/40' }
+  core: {
+    label: 'Core',
+    className: 'border border-accent/30 bg-accent-soft text-accent-text'
+  },
+  example: {
+    label: 'Example',
+    className: 'border border-tone-example/25 bg-tone-example/12 text-tone-example'
+  },
+  filler: {
+    label: 'Filler',
+    className: 'border border-dashed border-line-strong bg-fg/5 text-tone-filler'
+  }
 };
 
-const ACTION_CIRCLE_BASE =
-  'inline-flex size-12 items-center justify-center rounded-full border transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 disabled:cursor-not-allowed disabled:opacity-40';
-const ACTION_CIRCLE_IDLE = 'border-white/10 bg-zinc-900/90 text-zinc-100 hover:bg-zinc-800';
-const ACTION_CIRCLE_ACTIVE =
-  'border-emerald-400/60 bg-emerald-500/20 text-emerald-200 ring-1 ring-inset ring-emerald-400/40';
-const ACTION_CIRCLE_HERO =
-  'border-emerald-300/60 bg-emerald-500 text-zinc-950 shadow-lg shadow-emerald-500/25 hover:bg-emerald-400';
-const SELECT_CLASS =
-  'min-h-9 rounded-full border border-white/10 bg-zinc-900/90 px-3 text-xs font-medium text-zinc-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400';
+const RAIL_CIRCLE = `inline-flex size-11 items-center justify-center rounded-full border border-line bg-overlay text-fg-2 backdrop-blur-md hover:bg-raised hover:text-fg disabled:pointer-events-none disabled:opacity-50 ${TACTILE_PRESS}`;
+const RAIL_CIRCLE_ACTIVE = `inline-flex size-11 items-center justify-center rounded-full border border-accent/45 bg-accent-soft text-accent-text backdrop-blur-md hover:bg-accent-soft disabled:pointer-events-none disabled:opacity-50 ${TACTILE_PRESS}`;
+const RAIL_HERO = `inline-flex size-12 sm:size-14 items-center justify-center rounded-full bg-accent text-accent-ink hover:bg-accent-hover disabled:pointer-events-none disabled:opacity-50 ${TACTILE_PRESS}`;
+const UTILITY_CHIP = `inline-flex h-8 items-center gap-1.5 rounded-full border border-line-strong bg-surface px-3 text-xs font-medium text-fg-2 hover:bg-raised hover:text-fg disabled:pointer-events-none disabled:opacity-50 ${TACTILE_PRESS}`;
+const UTILITY_CHIP_ACTIVE = `inline-flex h-8 items-center gap-1.5 rounded-full border border-accent/50 bg-accent-soft px-3 text-xs font-medium text-accent-text hover:bg-accent-soft disabled:pointer-events-none disabled:opacity-50 ${TACTILE_PRESS}`;
+const UTILITY_SELECT =
+  'h-8 rounded-lg border border-line-strong bg-surface px-2.5 text-xs font-medium text-fg-2 transition-colors duration-150 hover:bg-raised hover:text-fg';
 
 function defaultCreatePlayer(container: HTMLElement): PlayerAdapter {
   return new YouTubeIFramePlayerAdapter(container);
@@ -128,14 +149,18 @@ export interface ReelsFeedProps {
   onChangeWatchMode: (mode: WatchMode) => void;
   onChangeEndBehavior: (behavior: ReelEndBehavior) => void;
   onChangePlaybackRate?: (rate: number) => void;
-  /** Optional quick button to open the Re-split & Topics controls in Plan. */
+  /** Optional quick action inside the More menu to open Re-split in Plan. */
   onOpenResplit?: () => void;
-  /** Optional 1-click AI topic split right from Watch. */
+  /** Optional 1-click AI topic split inside the More menu. */
   onRunAIAnalysis?: () => void;
   isAnalyzingAI?: boolean;
   aiAvailable?: boolean;
   aiNotice?: string | null;
   aiError?: string | null;
+  /** Optional Bookmarks trigger rendered inside the utility bar. */
+  bookmarkCount?: number;
+  bookmarksOpen?: boolean;
+  onToggleBookmarks?: () => void;
 }
 
 interface LiveState extends ReelsFeedProps {
@@ -146,10 +171,10 @@ interface LiveState extends ReelsFeedProps {
 }
 
 /**
- * Vertical reel feed on one persistent player.
+ * Quiet Studio vertical reel feed on one persistent player.
  *
  * Reel changes inside the same video call `seekTo`. The iframe is never recreated.
- * Keyboard: ArrowDown/j next, ArrowUp/k previous, Space play/pause, b bookmark, c complete and next.
+ * Keyboard: ArrowDown/j next, ArrowUp/k previous, Space play/pause, [ / ] speed, f fullscreen, b bookmark, c complete.
  */
 export function ReelsFeed(props: ReelsFeedProps) {
   const {
@@ -175,7 +200,10 @@ export function ReelsFeed(props: ReelsFeedProps) {
     isAnalyzingAI = false,
     aiAvailable = false,
     aiNotice = null,
-    aiError = null
+    aiError = null,
+    bookmarkCount,
+    bookmarksOpen = false,
+    onToggleBookmarks
   } = props;
 
   const reelCount = reels.length;
@@ -188,15 +216,27 @@ export function ReelsFeed(props: ReelsFeedProps) {
   const [holding, setHolding] = useState(false);
   const [localBaseRate, setLocalBaseRate] = useState<number>(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [doneTick, setDoneTick] = useState(0);
+  const [centerFlash, setCenterFlash] = useState<{ id: number; kind: 'play' | 'pause' } | null>(null);
+  const [speedToast, setSpeedToast] = useState<string | null>(null);
+  const [chromeRevealed, setChromeRevealed] = useState(true);
+  const [openMenu, setOpenMenu] = useState<'none' | 'more' | 'reels'>('none');
 
   const stageRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const menuAnchorRef = useRef<HTMLDivElement>(null);
+  const reelsTriggerRef = useRef<HTMLButtonElement>(null);
+  const moreTriggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<PlayerAdapter | null>(null);
   const loadedVideoIdRef = useRef<string | null>(null);
   const positionedReelIdRef = useRef<string | null>(null);
   const settlingReelIdRef = useRef<string | null>(null);
   const passCompletedReelIdRef = useRef<string | null>(null);
   const wheelLockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const speedToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevBaseRateRef = useRef<number | null>(null);
   const touchStartYRef = useRef<number | null>(null);
 
   const baseRate = normalizePlaybackSpeed(requestedPlaybackRate ?? localBaseRate);
@@ -209,6 +249,109 @@ export function ReelsFeed(props: ReelsFeedProps) {
     [onChangePlaybackRate]
   );
 
+  // Show a brief centered speed chip when base playback speed changes (skip initial render).
+  useEffect(() => {
+    if (prevBaseRateRef.current === null) {
+      prevBaseRateRef.current = baseRate;
+      return;
+    }
+    if (prevBaseRateRef.current === baseRate) {
+      return;
+    }
+    prevBaseRateRef.current = baseRate;
+    setSpeedToast(`${baseRate}x`);
+    if (speedToastTimerRef.current !== null) {
+      clearTimeout(speedToastTimerRef.current);
+    }
+    speedToastTimerRef.current = setTimeout(() => {
+      setSpeedToast(null);
+      speedToastTimerRef.current = null;
+    }, SPEED_TOAST_MS);
+  }, [baseRate]);
+
+  // Fade bottom stage metadata after 2.5s of uninterrupted playback; restore immediately on interaction or pause.
+  const scheduleOverlayFade = useCallback((playing: boolean) => {
+    if (idleTimerRef.current !== null) {
+      clearTimeout(idleTimerRef.current);
+      idleTimerRef.current = null;
+    }
+    setChromeRevealed(true);
+    if (playing) {
+      idleTimerRef.current = setTimeout(() => {
+        setChromeRevealed(false);
+        idleTimerRef.current = null;
+      }, OVERLAY_IDLE_MS);
+    }
+  }, []);
+
+  useEffect(() => {
+    scheduleOverlayFade(snapshot.isPlaying);
+  }, [snapshot.isPlaying, activeReelId, scheduleOverlayFade]);
+
+  useEffect(() => {
+    return () => {
+      if (idleTimerRef.current !== null) {
+        clearTimeout(idleTimerRef.current);
+      }
+      if (speedToastTimerRef.current !== null) {
+        clearTimeout(speedToastTimerRef.current);
+      }
+      if (wheelLockTimerRef.current !== null) {
+        clearTimeout(wheelLockTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Clear center play/pause flash via timer so it also clears under prefers-reduced-motion.
+  const centerFlashId = centerFlash?.id ?? null;
+  useEffect(() => {
+    if (centerFlashId === null) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      setCenterFlash((current) => (current?.id === centerFlashId ? null : current));
+    }, CENTER_FLASH_MS);
+    return () => clearTimeout(timer);
+  }, [centerFlashId]);
+
+  const closeMenu = useCallback((restoreFocusTo?: 'reels' | 'more') => {
+    setOpenMenu('none');
+    if (restoreFocusTo === 'reels') {
+      reelsTriggerRef.current?.focus();
+    } else if (restoreFocusTo === 'more') {
+      moreTriggerRef.current?.focus();
+    }
+  }, []);
+
+  // Move focus into an opened popover and close on Escape or outside click.
+  useEffect(() => {
+    if (openMenu === 'none') {
+      return;
+    }
+    const firstFocusable = popoverRef.current?.querySelector<HTMLElement>(
+      'button:not([disabled]), select:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    );
+    firstFocusable?.focus();
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (menuAnchorRef.current && !menuAnchorRef.current.contains(event.target as Node)) {
+        closeMenu();
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeMenu(openMenu);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openMenu, closeMenu]);
+
   const effectiveFillerRate = Math.max(baseRate, fillerPlaybackRate ?? 2);
   const playbackRate = activeReel
     ? getPlaybackRateForReel(activeReel, watchMode, holding ? HOLD_RATE : baseRate, effectiveFillerRate)
@@ -216,7 +359,10 @@ export function ReelsFeed(props: ReelsFeedProps) {
 
   const canFullscreen =
     typeof document !== 'undefined' &&
-    (document.fullscreenEnabled !== false);
+    (document.fullscreenEnabled === true ||
+      (document.fullscreenEnabled === undefined &&
+        typeof Element !== 'undefined' &&
+        typeof Element.prototype.requestFullscreen === 'function'));
 
   const toggleFullscreen = useCallback(() => {
     const stage = stageRef.current;
@@ -267,6 +413,7 @@ export function ReelsFeed(props: ReelsFeedProps) {
       return;
     }
     if (current.snapshot.isPlaying) {
+      setCenterFlash((prev) => ({ id: (prev?.id ?? 0) + 1, kind: 'pause' }));
       player.pause();
       return;
     }
@@ -274,6 +421,7 @@ export function ReelsFeed(props: ReelsFeedProps) {
     if (reel && current.snapshot.currentTimeSec >= reel.endSec - END_TOLERANCE_SEC) {
       seekToReelStart(reel);
     }
+    setCenterFlash((prev) => ({ id: (prev?.id ?? 0) + 1, kind: 'play' }));
     player.play();
   }, [seekToReelStart]);
 
@@ -285,6 +433,7 @@ export function ReelsFeed(props: ReelsFeedProps) {
     }
     passCompletedReelIdRef.current = reel.id;
     current.onCompleteReel(reel);
+    setDoneTick((tick) => tick + 1);
     if (current.activeIndex + 1 < current.reels.length) {
       current.onSelectReel(current.activeIndex + 1);
     } else {
@@ -330,7 +479,6 @@ export function ReelsFeed(props: ReelsFeedProps) {
         return;
       }
 
-      // Ignore stale snapshots until the seek to the reel start has taken effect.
       if (settlingReelIdRef.current === reel.id) {
         if (!isWithinReel(next.currentTimeSec, reel)) {
           return;
@@ -403,7 +551,7 @@ export function ReelsFeed(props: ReelsFeedProps) {
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) {
         return;
       }
-      if (isTextEntryTarget(event.target) || document.querySelector('[role="dialog"]')) {
+      if (openMenu !== 'none' || isTextEntryTarget(event.target) || document.querySelector('[role="dialog"]')) {
         return;
       }
       switch (event.key) {
@@ -459,15 +607,7 @@ export function ReelsFeed(props: ReelsFeedProps) {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [navigateBy, togglePlay, bookmark, completeAndNext, baseRate, setBaseRate, toggleFullscreen]);
-
-  useEffect(() => {
-    return () => {
-      if (wheelLockTimerRef.current !== null) {
-        clearTimeout(wheelLockTimerRef.current);
-      }
-    };
-  }, []);
+  }, [openMenu, navigateBy, togglePlay, bookmark, completeAndNext, baseRate, setBaseRate, toggleFullscreen]);
 
   const handleWheel = (event: ReactWheelEvent<HTMLDivElement>) => {
     if (Math.abs(event.deltaY) < WHEEL_THRESHOLD_PX || wheelLockTimerRef.current !== null) {
@@ -481,6 +621,7 @@ export function ReelsFeed(props: ReelsFeedProps) {
 
   const handleTouchStart = (event: ReactTouchEvent<HTMLDivElement>) => {
     touchStartYRef.current = event.touches[0]?.clientY ?? null;
+    scheduleOverlayFade(snapshot.isPlaying);
   };
 
   const handleTouchEnd = (event: ReactTouchEvent<HTMLDivElement>) => {
@@ -499,88 +640,62 @@ export function ReelsFeed(props: ReelsFeedProps) {
 
   const reelDurationSec = activeReel ? Math.max(0, activeReel.endSec - activeReel.startSec) : 0;
   const reelOffsetSec = activeReel ? clamp(snapshot.currentTimeSec - activeReel.startSec, 0, reelDurationSec) : 0;
+  const elapsedPercent = reelDurationSec > 0 ? Math.min(100, Math.max(0, (reelOffsetSec / reelDurationSec) * 100)) : 0;
   const isCompleted = activeReel ? completedSet.has(activeReel.id) : false;
   const hasPrevious = activeIndex > 0;
   const hasNext = activeIndex < reelCount - 1;
-  const completedCount = reels.filter((reel) => completedSet.has(reel.id)).length;
   const badge = activeReel ? (RELEVANCE_BADGES[activeReel.relevance] ?? RELEVANCE_BADGES.core) : undefined;
   const fillerActive = fillerPanel.enabled;
   const isSideFiller = fillerActive && fillerPanel.position === 'side';
   const isTopFiller = fillerActive && fillerPanel.position === 'top';
   const isBottomFiller = fillerActive && fillerPanel.position === 'bottom';
   const isStackedFiller = isTopFiller || isBottomFiller;
-
-  const previousIndices = Array.from(
-    { length: Math.min(RAIL_BEFORE, activeIndex) },
-    (_, offset) => activeIndex - Math.min(RAIL_BEFORE, activeIndex) + offset
-  );
-  const upcomingIndices = Array.from(
-    { length: Math.max(0, Math.min(RAIL_AFTER, reelCount - 1 - activeIndex)) },
-    (_, offset) => activeIndex + 1 + offset
-  );
-
-  const renderRailItem = (index: number) => {
-    const reel = reels[index];
-    if (!reel) {
-      return null;
-    }
-    const reelBadge = RELEVANCE_BADGES[reel.relevance] ?? RELEVANCE_BADGES.core;
-    return (
-      <button
-        key={reel.id}
-        type="button"
-        onClick={() => onSelectReel(index)}
-        className="flex min-w-0 items-center gap-2.5 rounded-full border border-white/10 bg-zinc-900/80 px-3 py-1.5 text-left transition-colors hover:bg-zinc-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400"
-      >
-        <span className="shrink-0 text-xs font-semibold tabular-nums text-zinc-400">{index + 1}</span>
-        <span className="min-w-0 flex-1 truncate text-xs font-medium text-zinc-100">{reel.title}</span>
-        <span className="shrink-0 text-[11px] tabular-nums text-zinc-400">{formatTimestamp(reel.startSec)}</span>
-        {completedSet.has(reel.id) ? <Check aria-hidden="true" className="size-3.5 shrink-0 text-emerald-300" /> : null}
-        <span
-          className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium ring-1 ring-inset ${reelBadge.className}`}
-        >
-          {reelBadge.label}
-        </span>
-      </button>
-    );
-  };
+  const overlayVisible = !snapshot.isPlaying || chromeRevealed;
+  const fillerSpeed = normalizePlaybackSpeed(fillerPanel.playbackRate);
+  const activeFillerPreset =
+    DEFAULT_FILLER_PRESETS.find((item) => item.videoId === fillerPanel.videoId) ?? DEFAULT_FILLER_PRESETS[0];
 
   const fillerNode = <FillerVideoPanel settings={fillerPanel} onChange={onUpdateFillerPanel} compact />;
 
   const stageWrapperClass = isFullscreen
     ? isSideFiller
-      ? 'grid h-screen w-screen max-w-none grid-cols-[minmax(0,2fr)_minmax(0,1fr)] overflow-hidden bg-black'
-      : 'flex h-screen w-screen max-w-none flex-col overflow-hidden bg-black [--filler-h:22vh]'
+      ? 'grid h-screen w-screen max-w-none grid-cols-[minmax(0,2fr)_minmax(0,1fr)] overflow-hidden bg-sunken'
+      : 'flex h-screen w-screen max-w-none flex-col overflow-hidden bg-sunken [--filler-h:22vh]'
     : isStackedFiller
-      ? 'mx-auto flex w-[min(100%,calc((100dvh-7.5rem-var(--filler-h))*16/9))] flex-col overflow-hidden rounded-2xl bg-black shadow-2xl ring-1 ring-white/15 [--filler-h:clamp(6rem,20dvh,12rem)]'
+      ? 'mx-auto flex w-full sm:w-[min(100%,calc((100dvh-var(--chrome-desktop)-var(--filler-h))*16/9))] flex-col overflow-hidden bg-sunken sm:rounded-xl sm:border sm:border-line [--filler-h:clamp(4.5rem,14dvh,7.25rem)]'
       : isSideFiller
-        ? 'grid w-full grid-cols-1 overflow-hidden rounded-2xl bg-black shadow-2xl ring-1 ring-white/15 lg:h-[calc(100dvh-7.5rem)] lg:min-h-[520px] lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]'
-        : 'relative mx-auto w-[min(100%,calc((100dvh-7.5rem)*16/9))] overflow-hidden rounded-2xl bg-black shadow-2xl ring-1 ring-white/15';
+        ? 'grid w-full grid-cols-1 overflow-hidden bg-sunken sm:rounded-xl sm:border sm:border-line lg:h-[calc(100dvh-var(--chrome-desktop))] lg:min-h-[480px] lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]'
+        : 'relative mx-auto w-full sm:w-[min(100%,calc((100dvh-var(--chrome-desktop))*16/9))] overflow-hidden bg-sunken sm:rounded-xl sm:border sm:border-line';
 
   const videoBoxClass = isFullscreen
-    ? 'relative min-h-0 flex-1 w-full overflow-hidden bg-black'
+    ? 'relative min-h-0 flex-1 w-full overflow-hidden bg-sunken'
     : isSideFiller
-      ? 'relative aspect-video w-full overflow-hidden bg-black lg:aspect-auto lg:h-full'
-      : 'relative aspect-video w-full overflow-hidden bg-black';
+      ? 'relative aspect-video w-full overflow-hidden bg-sunken lg:aspect-auto lg:h-full'
+      : 'relative aspect-video w-full overflow-hidden bg-sunken';
 
   const fillerSlotClass = isTopFiller
-    ? 'order-first h-[var(--filler-h)] w-full shrink-0 overflow-hidden bg-black'
+    ? 'order-first h-[var(--filler-h)] w-full shrink-0 overflow-hidden bg-sunken'
     : isBottomFiller
-      ? 'h-[var(--filler-h)] w-full shrink-0 overflow-hidden bg-black'
-      : 'aspect-video w-full overflow-hidden bg-black lg:aspect-auto lg:h-full';
+      ? 'h-[var(--filler-h)] w-full shrink-0 overflow-hidden bg-sunken'
+      : 'aspect-video w-full overflow-hidden bg-sunken lg:aspect-auto lg:h-full';
 
   return (
-    <section
-      aria-label="Reels feed"
-      className="mx-auto flex w-full min-w-0 flex-col gap-1.5 text-zinc-100"
-    >
-      {/* YouTube Shorts-inspired centerpiece: full-viewport video stage + floating right action rail + scroll arrows */}
-      <div className="flex w-full min-w-0 flex-col items-center justify-center gap-2 sm:flex-row sm:items-center lg:gap-3">
-        <div className="flex w-full min-w-0 flex-1 flex-col items-center">
+    <section aria-label="Reels feed" className="mx-auto flex w-full min-w-0 flex-col gap-2 text-fg">
+      {/* Main row: dominant 16:9 stage + streamlined right rail on desktop; stacked with action bar directly under video on mobile */}
+      <div className="flex w-full min-w-0 flex-col items-center justify-center gap-2 sm:flex-row sm:items-center sm:gap-4">
+        {/* Stage container: full-bleed on mobile, crisp rounded-xl on sm+ */}
+        <div className="-mx-2 flex w-[calc(100%+1rem)] min-w-0 flex-1 flex-col items-center sm:mx-0 sm:w-full">
           <div ref={stageRef} data-testid="shorts-stage" className={stageWrapperClass}>
             {/* Main tutorial video viewport (kept first in DOM so toggling/moving filler never remounts player) */}
-            <div data-testid="video-stage" className={videoBoxClass}>
+            <div
+              data-testid="video-stage"
+              className={videoBoxClass}
+              onPointerMove={() => scheduleOverlayFade(snapshot.isPlaying)}
+              onPointerDown={() => scheduleOverlayFade(snapshot.isPlaying)}
+              onFocus={() => scheduleOverlayFade(snapshot.isPlaying)}
+            >
               <div ref={containerRef} className="absolute inset-0 [&>iframe]:h-full [&>iframe]:w-full" />
+
               <div
                 aria-hidden="true"
                 data-testid="gesture-layer"
@@ -591,64 +706,136 @@ export function ReelsFeed(props: ReelsFeedProps) {
                 onTouchEnd={handleTouchEnd}
               >
                 {!snapshot.isPlaying && activeReel ? (
-                  <span className="flex size-16 items-center justify-center rounded-full bg-black/55 text-white ring-1 ring-white/25 backdrop-blur-sm transition-transform hover:scale-105">
-                    <Play aria-hidden="true" className="ml-1 size-7 fill-current" />
+                  <span className="flex size-16 items-center justify-center rounded-full border border-line-strong bg-overlay text-fg backdrop-blur-md motion-safe:transition-transform motion-safe:duration-200 motion-safe:hover:scale-105">
+                    <Play aria-hidden="true" className="ml-0.5 size-7 fill-current" />
+                  </span>
+                ) : null}
+
+                {centerFlash ? (
+                  <span
+                    key={centerFlash.id}
+                    className="pointer-events-none absolute flex size-16 items-center justify-center rounded-full border border-line-strong bg-overlay text-fg backdrop-blur-md motion-safe:animate-center-flash"
+                  >
+                    {centerFlash.kind === 'play' ? (
+                      <Play aria-hidden="true" className="ml-0.5 size-7 fill-current" />
+                    ) : (
+                      <Pause aria-hidden="true" className="size-7 fill-current" />
+                    )}
                   </span>
                 ) : null}
               </div>
 
-              {/* On-screen Exit Fullscreen button when viewing the stage in fullscreen */}
+              {/* Subtle 2x Hold active indicator */}
+              <span
+                aria-hidden="true"
+                className={`pointer-events-none absolute left-3 top-3 z-20 rounded-full border border-accent/40 bg-overlay px-2.5 py-0.5 text-xs font-semibold tabular-nums text-accent-text backdrop-blur-md transition-opacity duration-150 ${
+                  holding ? 'opacity-100' : 'opacity-0'
+                }`}
+              >
+                2x
+              </span>
+
+              {/* Transient base-speed toast when stepping speed */}
+              {speedToast ? (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-1/2 top-4 z-20 -translate-x-1/2 rounded-full border border-line-strong bg-overlay px-3 py-1 text-xs font-semibold tabular-nums text-fg backdrop-blur-md motion-safe:animate-fade-in"
+                >
+                  {speedToast}
+                </span>
+              ) : null}
+
+              {/* On-screen Exit Fullscreen control inside fullscreen stage */}
               {isFullscreen ? (
                 <button
                   type="button"
                   aria-label="Exit fullscreen"
                   onClick={toggleFullscreen}
-                  className="absolute right-3 top-3 z-30 inline-flex min-h-9 items-center gap-1.5 rounded-full border border-white/20 bg-black/75 px-3 text-xs font-semibold text-white backdrop-blur hover:bg-black/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400"
+                  className={`absolute right-3 top-3 z-30 inline-flex h-9 items-center gap-1.5 rounded-full border border-line-strong bg-overlay px-3 text-xs font-medium text-fg backdrop-blur-md hover:bg-raised ${TACTILE_PRESS}`}
                 >
                   <Minimize2 aria-hidden="true" className="size-4" />
                   Exit fullscreen
                 </button>
               ) : null}
 
-              {/* Bottom gradient overlay: reel counter, relevance badge, title, summary, and full-bleed scrub bar.
-                  Top edge stays completely clear so a top filler video touches the tutorial video with 0px seam. */}
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-4 pb-2.5 pt-8">
-                <article aria-live="polite" className="min-w-0 space-y-1 pr-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded-full bg-black/65 px-2.5 py-0.5 text-[11px] font-semibold text-zinc-100 ring-1 ring-white/15 backdrop-blur-sm">
-                      {reelCount > 0 ? `Reel ${activeIndex + 1} of ${reelCount}` : 'No reels'}
-                    </span>
-                    <span className="rounded-full bg-black/60 px-2 py-0.5 text-[11px] tabular-nums text-zinc-300 ring-1 ring-white/10 backdrop-blur-sm">
-                      {completedCount} of {reelCount} done
-                    </span>
-                    {badge ? (
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset backdrop-blur-sm ${badge.className}`}
+              {/* Quiet bottom overlay: fades cleanly while playing, leaving only the 2px hairline scrub track */}
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20">
+                <div
+                  className={`bg-gradient-to-t from-canvas/85 via-canvas/45 to-transparent px-4 pb-1 pt-10 transition-opacity duration-300 ease-calm ${
+                    overlayVisible ? 'opacity-100' : 'opacity-0'
+                  }`}
+                >
+                  <div className="flex items-end justify-between gap-3">
+                    <article aria-live="polite" className="min-w-0 flex-1">
+                      <div key={activeReel?.id ?? 'empty'} className="min-w-0 space-y-1 motion-safe:animate-rise-in">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {badge ? (
+                            <span
+                              className={`inline-flex h-6 items-center rounded-full px-2.5 text-xs font-medium backdrop-blur-sm ${badge.className}`}
+                            >
+                              {badge.label}
+                            </span>
+                          ) : null}
+                          {onToggleComplete && activeReel ? (
+                            <button
+                              type="button"
+                              aria-label={isCompleted ? 'Undo done' : 'Mark done'}
+                              aria-pressed={isCompleted}
+                              onClick={() => onToggleComplete(activeReel)}
+                              className={`pointer-events-auto inline-flex h-6 items-center gap-1 rounded-full border px-2.5 text-xs font-medium backdrop-blur-sm ${TACTILE_PRESS} ${
+                                isCompleted
+                                  ? 'border-accent/40 bg-accent-soft text-accent-text'
+                                  : 'border-line bg-overlay text-fg-2 hover:bg-raised hover:text-fg'
+                              }`}
+                            >
+                              <Check aria-hidden="true" className="size-3.5" />
+                              {isCompleted ? 'Done' : 'Mark done'}
+                            </button>
+                          ) : isCompleted ? (
+                            <span className="inline-flex h-6 items-center gap-1 rounded-full border border-accent/40 bg-accent-soft px-2.5 text-xs font-medium text-accent-text backdrop-blur-sm">
+                              <Check aria-hidden="true" className="size-3.5" />
+                              Done
+                            </span>
+                          ) : null}
+                          {activeReel ? (
+                            <span className="text-xs font-medium tabular-nums text-fg-2">
+                              {`${formatTimestamp(activeReel.startSec)} – ${formatTimestamp(activeReel.endSec)}`}
+                            </span>
+                          ) : null}
+                        </div>
+
+                        <h2
+                          className="truncate text-base font-semibold tracking-tight text-fg"
+                          title={activeReel?.title}
+                        >
+                          {activeReel?.title ?? 'No reel selected'}
+                        </h2>
+                        {activeReel?.summary ? (
+                          <p className="truncate text-xs text-fg-2">{activeReel.summary}</p>
+                        ) : null}
+                      </div>
+                    </article>
+
+                    {canFullscreen && !isFullscreen ? (
+                      <button
+                        type="button"
+                        aria-label="Fullscreen"
+                        title="Fullscreen (f)"
+                        onClick={toggleFullscreen}
+                        className={`pointer-events-auto inline-flex size-8 shrink-0 items-center justify-center rounded-full border border-line bg-overlay text-fg-2 backdrop-blur-md hover:bg-raised hover:text-fg ${TACTILE_PRESS}`}
                       >
-                        {badge.label}
-                      </span>
-                    ) : null}
-                    {activeReel ? (
-                      <span className="text-xs font-medium tabular-nums text-zinc-300">
-                        {formatTimestamp(activeReel.startSec)} – {formatTimestamp(activeReel.endSec)}
-                      </span>
-                    ) : null}
-                    {isCompleted ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-xs font-semibold text-emerald-200 ring-1 ring-emerald-400/40 backdrop-blur-sm">
-                        <Check aria-hidden="true" className="size-3" />
-                        Done
-                      </span>
+                        <Maximize2 aria-hidden="true" className="size-4" />
+                      </button>
                     ) : null}
                   </div>
-                  <h2 className="truncate text-base font-bold text-white drop-shadow sm:text-lg" title={activeReel?.title}>
-                    {activeReel?.title ?? 'No reel selected'}
-                  </h2>
-                  {activeReel?.summary ? (
-                    <p className="truncate text-xs text-zinc-200/90 sm:text-sm">{activeReel.summary}</p>
-                  ) : null}
-                </article>
+                </div>
 
-                <div className="pointer-events-auto mt-1.5 flex min-w-0 items-center gap-2.5 text-[11px] tabular-nums text-zinc-300">
+                {/* Hairline scrub row stays softly readable even while playing */}
+                <div
+                  className={`pointer-events-auto flex min-w-0 items-center gap-2.5 bg-canvas/55 px-4 pb-2 pt-0.5 text-xs tabular-nums text-fg-2 transition-opacity duration-300 ease-calm ${
+                    overlayVisible ? 'opacity-100' : 'opacity-65'
+                  }`}
+                >
                   <span>{formatTimestamp(activeReel ? activeReel.startSec + reelOffsetSec : 0)}</span>
                   <input
                     type="range"
@@ -658,158 +845,56 @@ export function ReelsFeed(props: ReelsFeedProps) {
                     step={0.1}
                     value={reelOffsetSec}
                     disabled={!activeReel}
+                    style={{ '--elapsed': `${elapsedPercent}%` } as CSSProperties}
                     onChange={(event) => {
                       if (activeReel) {
                         playerRef.current?.seekTo(activeReel.startSec + Number(event.target.value));
                       }
                     }}
-                    className="h-1.5 min-w-0 flex-1 cursor-pointer accent-emerald-400"
+                    className="reel-scrub min-w-0 flex-1"
                   />
                   <span>{formatTimestamp(reelDurationSec)}</span>
                 </div>
               </div>
             </div>
 
-            {/* Single embedded zero-seam split-screen filler slot (order-first puts it directly above video in top mode) */}
+            {/* Single embedded zero-seam split-screen filler slot (order-first places it flush above video in top mode) */}
             {fillerActive ? <div className={fillerSlotClass}>{fillerNode}</div> : null}
           </div>
-
-          {/* Slim single-line utility bar neatly tucked below the video stage */}
-          <div className="mt-1.5 flex w-full flex-wrap items-center justify-between gap-2 px-1 text-xs text-zinc-400">
-            <div className="flex flex-wrap items-center gap-2">
-              <div
-                role="group"
-                aria-label="Video speed"
-                className="inline-flex min-h-9 items-center rounded-full border border-white/10 bg-zinc-900/90 p-0.5 text-zinc-100"
-              >
-                <button
-                  type="button"
-                  aria-label="Slower video"
-                  title="Slower ([)"
-                  disabled={baseRate <= PLAYBACK_SPEED_STEPS[0]}
-                  onClick={() => setBaseRate(stepPlaybackSpeed(baseRate, -1))}
-                  className="inline-flex size-8 items-center justify-center rounded-full text-sm font-bold hover:bg-white/10 disabled:opacity-35"
-                >
-                  −
-                </button>
-                <button
-                  type="button"
-                  aria-label="Reset video speed"
-                  title="Click to reset video speed to 1x"
-                  onClick={() => setBaseRate(1)}
-                  className="min-w-12 px-1 text-center text-xs font-semibold tabular-nums hover:text-emerald-300"
-                >
-                  {`${baseRate}x`}
-                </button>
-                <span className="sr-only" aria-live="polite">
-                  {`Video speed ${baseRate}x`}
-                </span>
-                <button
-                  type="button"
-                  aria-label="Faster video"
-                  title="Faster (])"
-                  disabled={baseRate >= PLAYBACK_SPEED_STEPS[PLAYBACK_SPEED_STEPS.length - 1]!}
-                  onClick={() => setBaseRate(stepPlaybackSpeed(baseRate, 1))}
-                  className="inline-flex size-8 items-center justify-center rounded-full text-sm font-bold hover:bg-white/10 disabled:opacity-35"
-                >
-                  +
-                </button>
-              </div>
-              <label className="flex items-center gap-1.5">
-                <span className="text-zinc-400">Watch mode</span>
-                <select
-                  aria-label="Watch mode"
-                  value={watchMode}
-                  onChange={(event) => onChangeWatchMode(event.target.value as WatchMode)}
-                  className={SELECT_CLASS}
-                >
-                  {WATCH_MODE_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="flex items-center gap-1.5">
-                <span className="text-zinc-400">When a reel ends</span>
-                <select
-                  aria-label="When a reel ends"
-                  value={reelEndBehavior}
-                  onChange={(event) => onChangeEndBehavior(event.target.value as ReelEndBehavior)}
-                  className={SELECT_CLASS}
-                >
-                  {END_BEHAVIOR_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {onOpenResplit ? (
-                <button
-                  type="button"
-                  onClick={onOpenResplit}
-                  className="inline-flex min-h-9 items-center rounded-full border border-white/10 bg-zinc-900/90 px-3 text-xs font-medium text-zinc-200 transition-colors hover:bg-zinc-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400"
-                >
-                  Re-split
-                </button>
-              ) : null}
-              {onRunAIAnalysis ? (
-                <button
-                  type="button"
-                  onClick={onRunAIAnalysis}
-                  disabled={isAnalyzingAI}
-                  aria-busy={isAnalyzingAI}
-                  title={aiAvailable ? 'Split video into AI topics and tag filler' : 'Configure AI provider to split by topics'}
-                  className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-sky-400/40 bg-sky-500/15 px-3 text-xs font-semibold text-sky-200 transition-colors hover:bg-sky-500/25 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400 disabled:opacity-50"
-                >
-                  <Wand2 aria-hidden="true" className="size-3.5" />
-                  {isAnalyzingAI ? 'AI splitting…' : 'AI Split'}
-                </button>
-              ) : null}
-            </div>
-            <p className="hidden text-[11px] text-zinc-400 xl:block">
-              Keys: ↑/↓ reel · Space play · [ / ] speed · f fullscreen · b bookmark · c complete
-            </p>
-          </div>
-          {aiNotice ? (
-            <p role="status" className="mt-1 w-full px-1 text-xs font-medium text-emerald-300">
-              {aiNotice}
-            </p>
-          ) : null}
-          {aiError ? (
-            <p role="alert" className="mt-1 w-full px-1 text-xs font-medium text-amber-300">
-              {aiError}
-            </p>
-          ) : null}
         </div>
 
-        {/* Right-side YouTube Shorts floating circular action rail */}
+        {/* Streamlined Action Rail: 1 hero circle + 3 quiet circles + 1 paired ↑/↓ pill */}
         <div
           role="group"
           aria-label="Reel actions"
-          className="flex shrink-0 flex-wrap items-center justify-center gap-2 sm:flex-col sm:gap-2.5"
+          className="flex w-full shrink-0 items-center justify-between gap-2 px-1 sm:w-14 sm:flex-col sm:justify-center sm:gap-3 sm:px-0"
         >
-          <div className="flex flex-col items-center gap-0.5">
+          <div className="flex flex-col items-center gap-1 sm:mb-2">
             <button
               type="button"
               aria-label="Complete & Next"
               title="Complete & Next (c)"
-              className={`${ACTION_CIRCLE_BASE} ${ACTION_CIRCLE_HERO}`}
+              className={RAIL_HERO}
               onClick={completeAndNext}
               disabled={!activeReel}
             >
-              <Check aria-hidden="true" className="size-6 stroke-[2.5]" />
+              <Check
+                key={doneTick}
+                aria-hidden="true"
+                className={`size-6 stroke-2 [stroke-dasharray:24] ${
+                  doneTick > 0 ? 'motion-safe:animate-check-draw' : ''
+                }`}
+              />
             </button>
-            <span className="text-[11px] font-medium text-emerald-300 [@media(max-height:800px)]:hidden">Complete</span>
+            <span className="hidden text-xs font-medium text-accent-text sm:inline">Complete</span>
           </div>
 
-          <div className="flex flex-col items-center gap-0.5">
+          <div className="flex items-center gap-2 sm:flex-col sm:gap-3">
             <button
               type="button"
               aria-label={snapshot.isPlaying ? 'Pause' : 'Play'}
               title="Play / Pause (Space)"
-              className={`${ACTION_CIRCLE_BASE} ${ACTION_CIRCLE_IDLE}`}
+              className={RAIL_CIRCLE}
               onClick={togglePlay}
               disabled={!activeReel}
             >
@@ -819,12 +904,112 @@ export function ReelsFeed(props: ReelsFeedProps) {
                 <Play aria-hidden="true" className="ml-0.5 size-5" />
               )}
             </button>
-            <span className="text-[11px] text-zinc-400 [@media(max-height:800px)]:hidden">
-              {snapshot.isPlaying ? 'Pause' : 'Play'}
-            </span>
+
+            {onBookmarkReel ? (
+              <button
+                type="button"
+                aria-label="Bookmark"
+                title="Save step bookmark (b)"
+                className={RAIL_CIRCLE}
+                onClick={bookmark}
+                disabled={!activeReel}
+              >
+                <Bookmark aria-hidden="true" className="size-5" />
+              </button>
+            ) : null}
+
+            <button
+              type="button"
+              aria-label={snapshot.isMuted ? 'Unmute' : 'Mute'}
+              aria-pressed={snapshot.isMuted}
+              title={snapshot.isMuted ? 'Unmute' : 'Mute'}
+              className={snapshot.isMuted ? RAIL_CIRCLE_ACTIVE : RAIL_CIRCLE}
+              onClick={toggleMute}
+            >
+              {snapshot.isMuted ? (
+                <VolumeX aria-hidden="true" className="size-5" />
+              ) : (
+                <Volume2 aria-hidden="true" className="size-5" />
+              )}
+            </button>
           </div>
 
-          <div className="flex flex-col items-center gap-0.5">
+          <span aria-hidden="true" className="hidden h-px w-6 bg-line sm:block" />
+
+          <div
+            role="group"
+            aria-label="Scroll reels"
+            className="inline-flex shrink-0 items-center divide-x divide-line overflow-hidden rounded-full border border-line bg-overlay backdrop-blur-md sm:flex-col sm:divide-x-0 sm:divide-y"
+          >
+            <button
+              type="button"
+              aria-label="Previous"
+              title="Previous reel (↑)"
+              className={`inline-flex size-11 items-center justify-center text-fg-2 hover:bg-raised hover:text-fg disabled:pointer-events-none disabled:opacity-50 ${TACTILE_PRESS}`}
+              onClick={() => navigateBy(-1)}
+              disabled={!hasPrevious}
+            >
+              <ChevronUp aria-hidden="true" className="size-5" />
+            </button>
+            <button
+              type="button"
+              aria-label="Next"
+              title="Next reel (↓)"
+              className={`inline-flex size-11 items-center justify-center text-fg-2 hover:bg-raised hover:text-fg disabled:pointer-events-none disabled:opacity-50 ${TACTILE_PRESS}`}
+              onClick={() => navigateBy(1)}
+              disabled={!hasNext}
+            >
+              <ChevronDown aria-hidden="true" className="size-5" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Single-row calm utility bar */}
+      <div
+        ref={menuAnchorRef}
+        className="relative flex w-full flex-wrap items-center justify-between gap-2 pt-0.5 text-xs text-fg-3"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Unified speed pill with press-and-hold 2x */}
+          <div
+            role="group"
+            aria-label="Video speed"
+            className="inline-flex h-8 items-center rounded-full border border-line-strong bg-surface p-0.5 text-fg"
+          >
+            <button
+              type="button"
+              aria-label="Slower video"
+              title="Slower ([)"
+              disabled={baseRate <= PLAYBACK_SPEED_STEPS[0]}
+              onClick={() => setBaseRate(stepPlaybackSpeed(baseRate, -1))}
+              className={`inline-flex size-7 items-center justify-center rounded-full text-sm font-medium text-fg-2 hover:bg-raised hover:text-fg disabled:opacity-50 ${TACTILE_PRESS}`}
+            >
+              −
+            </button>
+            <button
+              type="button"
+              aria-label="Reset video speed"
+              title="Click to reset video speed to 1x"
+              onClick={() => setBaseRate(1)}
+              className="min-w-11 px-1 text-center text-xs font-medium tabular-nums text-fg hover:text-accent-text"
+            >
+              {`${baseRate}x`}
+            </button>
+            <span className="sr-only" aria-live="polite">
+              {`Video speed ${baseRate}x`}
+            </span>
+            <button
+              type="button"
+              aria-label="Faster video"
+              title="Faster (])"
+              disabled={baseRate >= PLAYBACK_SPEED_STEPS[PLAYBACK_SPEED_STEPS.length - 1]!}
+              onClick={() => setBaseRate(stepPlaybackSpeed(baseRate, 1))}
+              className={`inline-flex size-7 items-center justify-center rounded-full text-sm font-medium text-fg-2 hover:bg-raised hover:text-fg disabled:opacity-50 ${TACTILE_PRESS}`}
+            >
+              +
+            </button>
+            <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-line" />
             <button
               type="button"
               aria-label="2x Hold"
@@ -834,6 +1019,7 @@ export function ReelsFeed(props: ReelsFeedProps) {
               onPointerUp={endHold}
               onPointerLeave={endHold}
               onPointerCancel={endHold}
+              onBlur={endHold}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' || event.key === ' ') {
                   event.preventDefault();
@@ -845,148 +1031,255 @@ export function ReelsFeed(props: ReelsFeedProps) {
                   endHold();
                 }
               }}
-              className={`${ACTION_CIRCLE_BASE} ${holding ? ACTION_CIRCLE_ACTIVE : ACTION_CIRCLE_IDLE}`}
+              className={`inline-flex h-7 items-center justify-center rounded-full px-2 text-xs font-medium tabular-nums ${TACTILE_PRESS} ${
+                holding ? 'bg-accent-soft text-accent-text' : 'text-fg-3 hover:bg-raised hover:text-fg'
+              }`}
             >
-              <Zap aria-hidden="true" className="size-5" />
+              2x
             </button>
-            <span className="text-[11px] text-zinc-400 [@media(max-height:800px)]:hidden">2x Hold</span>
           </div>
 
-          {onBookmarkReel ? (
-            <div className="flex flex-col items-center gap-0.5">
-              <button
-                type="button"
-                aria-label="Bookmark"
-                title="Save step bookmark (b)"
-                className={`${ACTION_CIRCLE_BASE} ${ACTION_CIRCLE_IDLE}`}
-                onClick={bookmark}
-                disabled={!activeReel}
-              >
-                <Bookmark aria-hidden="true" className="size-5" />
-              </button>
-              <span className="text-[11px] text-zinc-400 [@media(max-height:800px)]:hidden">Save</span>
-            </div>
-          ) : null}
+          <select
+            aria-label="Watch mode"
+            value={watchMode}
+            onChange={(event) => onChangeWatchMode(event.target.value as WatchMode)}
+            className={UTILITY_SELECT}
+          >
+            {WATCH_MODE_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value} className="bg-surface text-fg">
+                {option.label}
+              </option>
+            ))}
+          </select>
 
-          <div className="flex flex-col items-center gap-0.5">
+          <button
+            type="button"
+            aria-label="Filler"
+            aria-pressed={fillerPanel.enabled}
+            title="Toggle split-screen filler video"
+            onClick={() => onUpdateFillerPanel({ enabled: !fillerPanel.enabled })}
+            className={fillerPanel.enabled ? UTILITY_CHIP_ACTIVE : UTILITY_CHIP}
+          >
+            <Sparkles aria-hidden="true" className="size-3.5" />
+            Filler
+          </button>
+
+          {onToggleBookmarks !== undefined && bookmarkCount !== undefined ? (
             <button
               type="button"
-              aria-label="Filler"
-              aria-pressed={fillerPanel.enabled}
-              title="Toggle Subway Surfers / split-screen filler"
-              className={`${ACTION_CIRCLE_BASE} ${fillerPanel.enabled ? ACTION_CIRCLE_ACTIVE : ACTION_CIRCLE_IDLE}`}
-              onClick={() => onUpdateFillerPanel({ enabled: !fillerPanel.enabled })}
+              aria-expanded={bookmarksOpen}
+              onClick={onToggleBookmarks}
+              className={bookmarksOpen ? UTILITY_CHIP_ACTIVE : UTILITY_CHIP}
             >
-              <Sparkles aria-hidden="true" className="size-5" />
+              <Bookmark aria-hidden="true" className="size-3.5" />
+              <span className="tabular-nums">{`Bookmarks (${bookmarkCount})`}</span>
             </button>
-            <p aria-hidden="true" className="text-[11px] text-zinc-400 [@media(max-height:800px)]:hidden">
-              Filler
-            </p>
-          </div>
-
-          {onToggleComplete && activeReel ? (
-            <div className="flex flex-col items-center gap-0.5">
-              <button
-                type="button"
-                aria-label={isCompleted ? 'Undo done' : 'Mark done'}
-                aria-pressed={isCompleted}
-                className={`${ACTION_CIRCLE_BASE} ${isCompleted ? ACTION_CIRCLE_ACTIVE : ACTION_CIRCLE_IDLE}`}
-                onClick={() => onToggleComplete(activeReel)}
-              >
-                <Check aria-hidden="true" className="size-5" />
-              </button>
-              <span className="text-[11px] text-zinc-400 [@media(max-height:800px)]:hidden">
-                {isCompleted ? 'Undo' : 'Done'}
-              </span>
-            </div>
-          ) : null}
-
-          <div className="flex flex-col items-center gap-0.5">
-            <button
-              type="button"
-              aria-label={snapshot.isMuted ? 'Unmute' : 'Mute'}
-              aria-pressed={snapshot.isMuted}
-              className={`${ACTION_CIRCLE_BASE} ${snapshot.isMuted ? ACTION_CIRCLE_ACTIVE : ACTION_CIRCLE_IDLE}`}
-              onClick={toggleMute}
-            >
-              {snapshot.isMuted ? <VolumeX aria-hidden="true" className="size-5" /> : <Volume2 aria-hidden="true" className="size-5" />}
-            </button>
-            <span className="text-[11px] text-zinc-400 [@media(max-height:800px)]:hidden">
-              {snapshot.isMuted ? 'Muted' : 'Sound'}
-            </span>
-          </div>
-
-          {canFullscreen ? (
-            <div className="flex flex-col items-center gap-0.5">
-              <button
-                type="button"
-                aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-                title="Toggle fullscreen (f)"
-                className={`${ACTION_CIRCLE_BASE} ${isFullscreen ? ACTION_CIRCLE_ACTIVE : ACTION_CIRCLE_IDLE}`}
-                onClick={toggleFullscreen}
-              >
-                {isFullscreen ? (
-                  <Minimize2 aria-hidden="true" className="size-5" />
-                ) : (
-                  <Maximize2 aria-hidden="true" className="size-5" />
-                )}
-              </button>
-              <span className="text-[11px] text-zinc-400 [@media(max-height:800px)]:hidden">
-                {isFullscreen ? 'Exit' : 'Full'}
-              </span>
-            </div>
           ) : null}
         </div>
 
-        {/* Far-right vertical Shorts scroll arrows (Previous ↑ / Next ↓) */}
-        <div
-          role="group"
-          aria-label="Scroll reels"
-          className="flex shrink-0 flex-row items-center gap-2 sm:flex-col sm:gap-3"
-        >
+        <div className="flex items-center gap-1.5">
           <button
+            ref={reelsTriggerRef}
             type="button"
-            aria-label="Previous"
-            title="Previous reel (↑)"
-            className={`${ACTION_CIRCLE_BASE} ${ACTION_CIRCLE_IDLE}`}
-            onClick={() => navigateBy(-1)}
-            disabled={!hasPrevious}
+            aria-expanded={openMenu === 'reels'}
+            onClick={() => setOpenMenu((current) => (current === 'reels' ? 'none' : 'reels'))}
+            className={openMenu === 'reels' ? UTILITY_CHIP_ACTIVE : UTILITY_CHIP}
           >
-            <ChevronUp aria-hidden="true" className="size-6" />
+            <ListVideo aria-hidden="true" className="size-3.5" />
+            Reels
           </button>
+
           <button
+            ref={moreTriggerRef}
             type="button"
-            aria-label="Next"
-            title="Next reel (↓)"
-            className={`${ACTION_CIRCLE_BASE} ${ACTION_CIRCLE_IDLE}`}
-            onClick={() => navigateBy(1)}
-            disabled={!hasNext}
+            aria-label="More options"
+            aria-expanded={openMenu === 'more'}
+            onClick={() => setOpenMenu((current) => (current === 'more' ? 'none' : 'more'))}
+            className={openMenu === 'more' ? UTILITY_CHIP_ACTIVE : UTILITY_CHIP}
           >
-            <ChevronDown aria-hidden="true" className="size-6" />
+            <MoreHorizontal aria-hidden="true" className="size-4" />
           </button>
         </div>
+
+        {/* Reels list popover */}
+        {openMenu === 'reels' ? (
+          <div
+            ref={popoverRef}
+            className="absolute bottom-full right-0 z-30 mb-2 max-h-80 w-full max-w-md overflow-y-auto rounded-xl border border-line-strong bg-surface p-2 text-fg shadow-float motion-safe:animate-rise-in"
+          >
+            <aside aria-label="Reel rail">
+              <div className="flex items-center justify-between px-2 pb-1.5 pt-1">
+                <span className="eyebrow">Reels</span>
+                <span className="text-xs tabular-nums text-fg-3">{`${reelCount} total`}</span>
+              </div>
+              {reelCount === 0 ? (
+                <p className="px-2 py-3 text-sm text-fg-3">No reels yet.</p>
+              ) : (
+                <nav aria-label="Reel list" className="space-y-0.5">
+                  {reels.map((reel, index) => {
+                    const reelBadge = RELEVANCE_BADGES[reel.relevance] ?? RELEVANCE_BADGES.core;
+                    const isCurrent = index === activeIndex;
+                    return (
+                      <button
+                        key={reel.id}
+                        type="button"
+                        aria-current={isCurrent ? 'true' : undefined}
+                        onClick={() => {
+                          onSelectReel(index);
+                          closeMenu('reels');
+                        }}
+                        className={`flex h-9 w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left transition-colors duration-150 ${
+                          isCurrent ? 'bg-raised text-fg' : 'text-fg-2 hover:bg-raised/60 hover:text-fg'
+                        }`}
+                      >
+                        <span className="w-5 shrink-0 text-xs font-medium tabular-nums text-fg-3">{index + 1}</span>
+                        <span className="min-w-0 flex-1 truncate text-xs font-medium">{reel.title}</span>
+                        <span className="shrink-0 text-xs tabular-nums text-fg-3">{formatTimestamp(reel.startSec)}</span>
+                        {completedSet.has(reel.id) ? (
+                          <Check aria-hidden="true" className="size-3.5 shrink-0 text-accent-text" />
+                        ) : null}
+                        <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${reelBadge.className}`}>
+                          {reelBadge.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </nav>
+              )}
+            </aside>
+          </div>
+        ) : null}
+
+        {/* Secondary Watch actions popover (⋯) */}
+        {openMenu === 'more' ? (
+          <div
+            ref={popoverRef}
+            role="region"
+            aria-label="More playback options"
+            className="absolute bottom-full right-0 z-30 mb-2 w-72 space-y-3 rounded-xl border border-line-strong bg-surface p-3.5 text-fg shadow-float motion-safe:animate-rise-in"
+          >
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-fg-3">
+                <span className="mb-1 block">When a reel ends</span>
+                <select
+                  aria-label="When a reel ends"
+                  value={reelEndBehavior}
+                  onChange={(event) => onChangeEndBehavior(event.target.value as ReelEndBehavior)}
+                  className="h-9 w-full rounded-lg border border-field bg-sunken px-2.5 text-xs text-fg"
+                >
+                  {END_BEHAVIOR_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value} className="bg-surface text-fg">
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            {onOpenResplit || onRunAIAnalysis ? (
+              <div className="flex flex-col gap-1.5 border-t border-line pt-2.5">
+                {onRunAIAnalysis ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onRunAIAnalysis();
+                      setOpenMenu('none');
+                    }}
+                    disabled={isAnalyzingAI}
+                    aria-busy={isAnalyzingAI}
+                    title={
+                      aiAvailable
+                        ? 'Split video into AI topics and tag filler'
+                        : 'Configure AI provider to split by topics'
+                    }
+                    className={`inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-accent/40 bg-accent-soft px-3 text-xs font-semibold text-accent-text hover:bg-accent/20 disabled:pointer-events-none disabled:opacity-50 ${TACTILE_PRESS}`}
+                  >
+                    <Wand2 aria-hidden="true" className="size-4" />
+                    {isAnalyzingAI ? 'AI splitting…' : 'AI Split'}
+                  </button>
+                ) : null}
+                {onOpenResplit ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu('none');
+                      onOpenResplit();
+                    }}
+                    className={`inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-line-strong px-3 text-xs font-medium text-fg-2 hover:bg-raised hover:text-fg ${TACTILE_PRESS}`}
+                  >
+                    <Scissors aria-hidden="true" className="size-4" />
+                    Re-split
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
+            {/* Filler video settings */}
+            <div className="space-y-2 border-t border-line pt-2.5">
+              <span className="eyebrow block">Filler video</span>
+              <select
+                aria-label="Menu filler preset"
+                value={activeFillerPreset?.videoId ?? ''}
+                onChange={(event) => {
+                  const next = DEFAULT_FILLER_PRESETS.find((item) => item.videoId === event.target.value);
+                  if (next) {
+                    onUpdateFillerPanel({ presetName: next.name, videoId: next.videoId });
+                  }
+                }}
+                className="h-8 w-full rounded-lg border border-field bg-sunken px-2.5 text-xs text-fg"
+              >
+                {DEFAULT_FILLER_PRESETS.map((item) => (
+                  <option key={item.videoId} value={item.videoId} className="bg-surface text-fg">
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+
+              <div className="flex items-center justify-between gap-2">
+                <div role="group" aria-label="Menu filler position" className="inline-flex gap-1">
+                  {(['top', 'bottom', 'side'] as const).map((pos) => (
+                    <button
+                      key={pos}
+                      type="button"
+                      aria-pressed={fillerPanel.position === pos}
+                      onClick={() => onUpdateFillerPanel({ position: pos })}
+                      className={`h-7 rounded-full border px-2.5 text-xs font-medium capitalize ${TACTILE_PRESS} ${
+                        fillerPanel.position === pos
+                          ? 'border-accent/50 bg-accent-soft text-accent-text'
+                          : 'border-line-strong text-fg-3 hover:bg-raised hover:text-fg'
+                      }`}
+                    >
+                      {pos}
+                    </button>
+                  ))}
+                </div>
+                <span className="text-xs tabular-nums text-fg-3">{`${fillerSpeed}x`}</span>
+              </div>
+            </div>
+
+            {/* Compact keyboard shortcuts */}
+            <div className="border-t border-line pt-2.5 text-xs text-fg-3">
+              <span className="eyebrow mb-1.5 block">Shortcuts</span>
+              <p className="leading-relaxed">
+                ↑/↓ reel · Space play · [ / ] speed · f fullscreen · b bookmark · c complete
+              </p>
+            </div>
+          </div>
+        ) : null}
       </div>
 
-      {/* Sleek single-row horizontal Up Next / Previous strip below stage (never squishes the video!) */}
-      <aside aria-label="Reel rail" className="mx-auto flex w-full min-w-0 flex-col gap-2 pt-1">
-        {previousIndices.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">Previous</h3>
-            <nav aria-label="Reel list" className="flex flex-wrap gap-1.5">
-              {previousIndices.map(renderRailItem)}
-            </nav>
-          </div>
-        ) : null}
-        {upcomingIndices.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">Up next</h3>
-            <nav aria-label="Upcoming reels" className="grid w-full grid-cols-1 gap-1.5 sm:grid-cols-3">
-              {upcomingIndices.map(renderRailItem)}
-            </nav>
-          </div>
-        ) : null}
-        {reelCount === 0 ? <p className="text-sm text-zinc-400">No reels yet.</p> : null}
-      </aside>
+      {reelCount === 0 ? <p className="text-sm text-fg-3">No reels yet.</p> : null}
+
+      {aiNotice ? (
+        <p role="status" className={NOTICE_TEXT}>
+          {aiNotice}
+        </p>
+      ) : null}
+      {aiError ? (
+        <p role="alert" className={ALERT_TEXT}>
+          {aiError}
+        </p>
+      ) : null}
     </section>
   );
 }

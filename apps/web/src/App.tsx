@@ -10,6 +10,7 @@ import {
   loadAppState,
   loadTranscriptCache,
   markReelCompleted,
+  parseYouTubeUrl,
   previewResplit,
   removeStepBookmark,
   removeTranscriptCache,
@@ -42,9 +43,13 @@ import {
 import {
   ActivityHeatmap,
   AISettingsModal,
-  BookmarksDrawer,
+  BookmarksDialog,
+  BTN_GHOST,
+  BTN_PRIMARY,
+  BTN_SECONDARY,
   CelebrationModal,
   createMockPlayerAdapter,
+  EmptyState,
   ImportTutorialWizard,
   playChime,
   ProgressHud,
@@ -90,12 +95,9 @@ const VIEW_TABS: ReadonlyArray<{ value: View; label: string }> = [
   { value: 'library', label: 'Library' }
 ];
 
-const BUTTON_PRIMARY =
-  'inline-flex min-h-9 items-center rounded-lg bg-emerald-500 px-3.5 text-sm font-semibold text-zinc-950 hover:bg-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300';
-const BUTTON_SECONDARY =
-  'inline-flex min-h-9 items-center rounded-lg border border-zinc-700 px-3 text-xs font-medium text-zinc-200 hover:bg-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 sm:text-sm';
-const PANEL =
-  'rounded-2xl border border-zinc-800 bg-zinc-900 p-6 text-zinc-100';
+const PREVIEW_DEBOUNCE_MS = 350;
+const MAX_PREVIEW_CACHE = 20;
+const VIDEO_FETCH_TIMEOUT_MS = 15_000;
 
 interface Celebration {
   kind: CelebrationKind;
@@ -111,7 +113,6 @@ function createDefaultStorageAdapter(): StorageAdapter {
   try {
     return createWebLocalStorageAdapter();
   } catch {
-    // Storage is blocked (for example, in some private windows). Keep the app usable for this session.
     return createMemoryStorageAdapter();
   }
 }
@@ -152,7 +153,6 @@ export function App(props: AppProps = {}) {
   const todayIso = todayIsoOverride ?? toDateIso(new Date());
 
   const [state, setState] = useState<AppState>(createInitialState);
-  // Handlers read the latest state from this ref. This keeps back-to-back events correct.
   const stateRef = useRef<AppState>(state);
   const [hydrated, setHydrated] = useState(false);
   const [cuesByVideo, setCuesByVideo] = useState<Record<string, TranscriptCue[]>>({});
@@ -167,6 +167,13 @@ export function App(props: AppProps = {}) {
   const aiInFlightRef = useRef(false);
   const [importBusy, setImportBusy] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
+  const [previewDurationSec, setPreviewDurationSec] = useState<number | undefined>(undefined);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const previewAbortRef = useRef<AbortController | null>(null);
+  const previewRequestIdRef = useRef(0);
+  const previewCacheRef = useRef<Map<string, Promise<FetchedVideo>>>(new Map());
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [pendingResplitFocus, setPendingResplitFocus] = useState(false);
   const [resplitNotice, setResplitNotice] = useState<string | null>(null);
 
@@ -201,24 +208,82 @@ export function App(props: AppProps = {}) {
     if (!hydrated) {
       return;
     }
-    // Storage errors must not break the UI. The app keeps working with in-memory state.
     saveAppState(storage, state).catch(() => undefined);
   }, [hydrated, state, storage]);
 
   useEffect(() => {
-    if (!bookmarksOpen) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setBookmarksOpen(false);
+    return () => {
+      if (previewTimerRef.current !== null) {
+        clearTimeout(previewTimerRef.current);
       }
+      previewAbortRef.current?.abort();
     };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [bookmarksOpen]);
+  }, []);
 
-  function selectView(nextView: 'watch' | 'plan' | 'library'): void {
+  const handlePreviewUrlChange = useCallback(
+    (validUrl: string | null) => {
+      if (previewTimerRef.current !== null) {
+        clearTimeout(previewTimerRef.current);
+        previewTimerRef.current = null;
+      }
+      previewAbortRef.current?.abort();
+      previewAbortRef.current = null;
+
+      const reqId = ++previewRequestIdRef.current;
+      setPreviewDurationSec(undefined);
+      if (!validUrl) {
+        setPreviewLoading(false);
+        return;
+      }
+
+      const cacheKey = parseYouTubeUrl(validUrl)?.videoId ?? validUrl;
+
+      previewTimerRef.current = setTimeout(() => {
+        previewTimerRef.current = null;
+        if (previewRequestIdRef.current !== reqId) {
+          return;
+        }
+        setPreviewLoading(true);
+        let pending = previewCacheRef.current.get(cacheKey);
+        if (!pending) {
+          const controller = new AbortController();
+          previewAbortRef.current = controller;
+          if (previewCacheRef.current.size >= MAX_PREVIEW_CACHE) {
+            const oldestKey = previewCacheRef.current.keys().next().value;
+            if (oldestKey !== undefined) {
+              previewCacheRef.current.delete(oldestKey);
+            }
+          }
+          pending = fetchVideoFromApi(validUrl, fetchImpl, {
+            signal: controller.signal,
+            timeoutMs: VIDEO_FETCH_TIMEOUT_MS
+          });
+          previewCacheRef.current.set(cacheKey, pending);
+        }
+        pending
+          .then((fetched) => {
+            if (previewRequestIdRef.current !== reqId) {
+              return;
+            }
+            setPreviewDurationSec(fetched.metadata.durationSec > 0 ? fetched.metadata.durationSec : undefined);
+          })
+          .catch(() => {
+            previewCacheRef.current.delete(cacheKey);
+            if (previewRequestIdRef.current === reqId) {
+              setPreviewDurationSec(undefined);
+            }
+          })
+          .finally(() => {
+            if (previewRequestIdRef.current === reqId) {
+              setPreviewLoading(false);
+            }
+          });
+      }, PREVIEW_DEBOUNCE_MS);
+    },
+    [fetchImpl]
+  );
+
+  function selectView(nextView: View): void {
     setView(nextView);
     if (nextView !== 'watch') {
       setBookmarksOpen(false);
@@ -537,7 +602,6 @@ export function App(props: AppProps = {}) {
       let transcript = cuesByVideo[videoId] ?? [];
       let refreshedMeta = active.metadata;
 
-      // Auto-fetch captions on demand when a tutorial was imported earlier without captions cached.
       if (transcript.length === 0) {
         try {
           const fetched = await fetchVideoFromApi(videoId, fetchImpl);
@@ -583,7 +647,6 @@ export function App(props: AppProps = {}) {
         });
         return;
       }
-      // Read the tutorial again. The user may have opened another one during the request.
       const latest = stateRef.current;
       const latestTutorial = latest.tutorials[videoId];
       if (!latestTutorial) {
@@ -613,7 +676,6 @@ export function App(props: AppProps = {}) {
   // Library handlers
   // ---------------------------------------------------------------------------
 
-  /** Stores a tutorial, keeps its progress when it is reloaded, and makes it the active one. */
   function activateTutorial(next: TutorialRecord, nextCues: TranscriptCue[]): void {
     const current = stateRef.current;
     const merged = carryOverProgress(current.tutorials[next.metadata.videoId], next);
@@ -635,17 +697,34 @@ export function App(props: AppProps = {}) {
   }
 
   async function importVideo(input: ImportTutorialInput): Promise<void> {
+    if (previewTimerRef.current !== null) {
+      clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+    }
+    previewRequestIdRef.current += 1;
+    setPreviewLoading(false);
+
     setImportBusy(true);
     setImportError(null);
+    const cacheKey = input.videoId || input.url;
     let fetched: FetchedVideo | null = null;
     try {
-      fetched = await fetchVideoFromApi(input.url, fetchImpl);
+      const cached = previewCacheRef.current.get(cacheKey);
+      if (cached) {
+        // Detach the preview abort controller so this shared in-flight request completes for import.
+        previewAbortRef.current = null;
+        fetched = await cached;
+      } else {
+        fetched = await fetchVideoFromApi(input.url, fetchImpl, { timeoutMs: VIDEO_FETCH_TIMEOUT_MS });
+      }
     } catch {
-      // The API is offline or returned an error. Use the offline fallback below.
+      previewCacheRef.current.delete(cacheKey);
       fetched = null;
     }
     try {
       const built = buildImportedTutorial(input, fetched, todayIso, new Date().toISOString());
+      previewCacheRef.current.delete(cacheKey);
+      setPreviewDurationSec(undefined);
       activateTutorial(built.tutorial, built.cues);
     } catch (error) {
       setImportError(messageOf(error, 'Could not import this video.'));
@@ -687,60 +766,54 @@ export function App(props: AppProps = {}) {
   // Render
   // ---------------------------------------------------------------------------
 
+  const shellContainerClass =
+    view === 'watch'
+      ? 'mx-auto w-full max-w-[1680px] px-2 sm:px-4'
+      : 'mx-auto w-full max-w-6xl px-4';
+
   function renderWatch() {
     if (!tutorial) {
       return (
-        <section className={`${PANEL} border-dashed text-center`} aria-labelledby="watch-empty-title">
-          <h2 id="watch-empty-title" className="text-lg font-semibold">
-            Nothing to watch yet
-          </h2>
-          <p className="mx-auto mt-2 max-w-md text-sm text-zinc-400">
-            Import a YouTube tutorial, or load the demo to explore every screen.
-          </p>
-          <div className="mt-5 flex flex-wrap justify-center gap-3">
-            <button type="button" className={BUTTON_PRIMARY} onClick={() => setView('library')}>
-              Import a video
-            </button>
-            <button type="button" className={BUTTON_SECONDARY} onClick={loadDemo}>
-              Load Demo
-            </button>
-          </div>
-        </section>
+        <div className="py-10">
+          <EmptyState
+            title="Nothing to watch yet"
+            description="Import a YouTube tutorial, or load the demo to explore every screen."
+            actions={
+              <>
+                <button type="button" className={BTN_PRIMARY} onClick={() => selectView('library')}>
+                  Import a video
+                </button>
+                <button type="button" className={BTN_SECONDARY} onClick={loadDemo}>
+                  Load Demo
+                </button>
+              </>
+            }
+          />
+        </div>
       );
     }
 
     if (!activeReel) {
-      return <p className="text-sm text-zinc-400">This tutorial has no reels yet.</p>;
+      return <p className="py-6 text-sm text-fg-3">This tutorial has no reels yet.</p>;
     }
 
     const stats = getTutorialProgressStats(tutorial);
     return (
-      <div className="mx-auto flex w-full min-w-0 flex-col gap-2">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <div className="min-w-0 flex-1">
-            <ProgressHud
-              reelIndex={visibleIndex}
-              totalReels={visibleReels.length}
-              reelElapsedSec={reelElapsedSec}
-              reelDurationSec={reelDurationSec}
-              todayCompletedCount={todayCount}
-              todayTargetCount={dailyTarget}
-              reelsPerSet={tutorial.planConfig.reelsPerSet}
-              totalCompletedCount={stats.completedCount}
-              remainingSec={stats.remainingSec}
-              streakDays={streak.currentStreak}
-              xp={state.xp}
-            />
-          </div>
-          <button
-            type="button"
-            aria-expanded={bookmarksOpen}
-            onClick={() => setBookmarksOpen((open) => !open)}
-            className={`${BUTTON_SECONDARY} shrink-0 self-start sm:self-center`}
-          >
-            {`Bookmarks (${tutorial.bookmarks.length})`}
-          </button>
-        </div>
+      <div className="mx-auto flex w-full min-w-0 flex-col gap-2 overflow-x-clip">
+        <ProgressHud
+          key={tutorial.metadata.videoId}
+          reelIndex={visibleIndex}
+          totalReels={visibleReels.length}
+          reelElapsedSec={reelElapsedSec}
+          reelDurationSec={reelDurationSec}
+          todayCompletedCount={todayCount}
+          todayTargetCount={dailyTarget}
+          reelsPerSet={tutorial.planConfig.reelsPerSet}
+          totalCompletedCount={stats.completedCount}
+          remainingSec={stats.remainingSec}
+          streakDays={streak.currentStreak}
+          xp={state.xp}
+        />
 
         <ReelsFeed
           videoId={tutorial.metadata.videoId}
@@ -768,46 +841,24 @@ export function App(props: AppProps = {}) {
           aiAvailable={state.settings.ai.provider !== 'none'}
           aiNotice={aiNotice}
           aiError={aiError}
+          bookmarkCount={tutorial.bookmarks.length}
+          bookmarksOpen={bookmarksOpen}
+          onToggleBookmarks={() => setBookmarksOpen((open) => !open)}
         />
 
-        {bookmarksOpen ? (
-          <div
-            className="fixed inset-0 z-40 flex justify-end bg-black/60 backdrop-blur-xs"
-            onClick={(event) => {
-              if (event.target === event.currentTarget) {
-                setBookmarksOpen(false);
-              }
-            }}
-          >
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label="Saved bookmarks"
-              className="flex h-full w-full max-w-md flex-col gap-3 overflow-y-auto border-l border-zinc-800 bg-zinc-950 p-4 shadow-2xl"
-            >
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => setBookmarksOpen(false)}
-                  className={BUTTON_SECONDARY}
-                >
-                  Close
-                </button>
-              </div>
-              <BookmarksDrawer
-                bookmarks={tutorial.bookmarks}
-                activeReel={activeReel}
-                currentTimeSec={currentTimeSec}
-                onAddBookmark={addBookmarkFromDrawer}
-                onJumpToBookmark={(bookmark) => {
-                  jumpToBookmark(bookmark);
-                  setBookmarksOpen(false);
-                }}
-                onDeleteBookmark={deleteBookmark}
-              />
-            </div>
-          </div>
-        ) : null}
+        <BookmarksDialog
+          isOpen={bookmarksOpen}
+          onClose={() => setBookmarksOpen(false)}
+          bookmarks={tutorial.bookmarks}
+          activeReel={activeReel}
+          currentTimeSec={currentTimeSec}
+          onAddBookmark={addBookmarkFromDrawer}
+          onJumpToBookmark={(bookmark) => {
+            jumpToBookmark(bookmark);
+            setBookmarksOpen(false);
+          }}
+          onDeleteBookmark={deleteBookmark}
+        />
       </div>
     );
   }
@@ -815,10 +866,23 @@ export function App(props: AppProps = {}) {
   function renderPlan() {
     if (!tutorial || !plan) {
       return (
-        <section className={PANEL}>
-          <h2 className="text-lg font-semibold">No study plan yet</h2>
-          <p className="mt-2 text-sm text-zinc-400">Import a tutorial or load the demo to build a plan.</p>
-        </section>
+        <div className="space-y-6">
+          <EmptyState
+            title="No study plan yet"
+            description="Import a tutorial or load the demo to build a calm daily schedule."
+            actions={
+              <>
+                <button type="button" className={BTN_PRIMARY} onClick={() => selectView('library')}>
+                  Import a video
+                </button>
+                <button type="button" className={BTN_SECONDARY} onClick={loadDemo}>
+                  Load Demo
+                </button>
+              </>
+            }
+          />
+          <ActivityHeatmap activityLog={state.activityLog} todayIso={todayIso} days={28} />
+        </div>
       );
     }
     const cachedCues = cuesByVideo[tutorial.metadata.videoId] ?? [];
@@ -846,6 +910,7 @@ export function App(props: AppProps = {}) {
         focusResplitOnMount={pendingResplitFocus}
         onResplitFocused={clearPendingResplitFocus}
         resplitNotice={resplitNotice}
+        activitySlot={<ActivityHeatmap activityLog={state.activityLog} todayIso={todayIso} days={28} />}
       />
     );
   }
@@ -856,6 +921,9 @@ export function App(props: AppProps = {}) {
         <ImportTutorialWizard
           defaultSegmentSec={state.settings.defaultSegmentSec}
           defaultReelsPerSet={state.settings.defaultReelsPerSet}
+          knownDurationSec={previewDurationSec}
+          onValidUrlChange={handlePreviewUrlChange}
+          isPreviewLoading={previewLoading}
           isLoading={importBusy}
           error={importError}
           onImport={importVideo}
@@ -871,12 +939,15 @@ export function App(props: AppProps = {}) {
   }
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-50">
-      <header className="sticky top-0 z-30 border-b border-white/10 bg-zinc-950/90 backdrop-blur">
-        <div className="mx-auto flex w-full flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-3 py-1 sm:px-4">
-          <div className="flex min-w-0 items-center gap-3">
-            <h1 className="shrink-0 text-lg font-bold tracking-tight text-emerald-300">FocusReels</h1>
-            <p className="max-w-[12rem] truncate text-xs text-zinc-400 sm:max-w-xs" aria-live="polite">
+    <div className="min-h-screen bg-canvas text-fg">
+      <header className="sticky top-0 z-30 border-b border-line bg-overlay backdrop-blur-md">
+        <div
+          className={`${shellContainerClass} flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-1.5 py-1.5`}
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-accent" />
+            <h1 className="shrink-0 text-base font-bold tracking-tight text-fg">FocusReels</h1>
+            <p className="max-w-[11rem] truncate text-xs text-fg-3 sm:max-w-xs" aria-live="polite">
               {tutorial ? tutorial.metadata.title : 'No tutorial selected'}
             </p>
           </div>
@@ -884,21 +955,45 @@ export function App(props: AppProps = {}) {
           <nav aria-label="Sections" className="order-3 w-full sm:order-2 sm:w-auto">
             <div
               role="tablist"
-              className="flex w-full items-center gap-1 rounded-full border border-white/10 bg-zinc-900/90 p-1 sm:w-auto"
+              className="flex w-full items-center gap-0.5 rounded-full border border-line bg-sunken p-0.5 sm:w-auto"
             >
-              {VIEW_TABS.map((item) => (
+              {VIEW_TABS.map((item, index) => (
                 <button
                   key={item.value}
+                  ref={(node) => {
+                    tabRefs.current[index] = node;
+                  }}
                   id={`tab-${item.value}`}
                   type="button"
                   role="tab"
+                  tabIndex={view === item.value ? 0 : -1}
                   aria-selected={view === item.value}
                   aria-controls="panel-main"
                   onClick={() => selectView(item.value)}
-                  className={`min-h-8 flex-1 rounded-full px-3.5 text-xs font-semibold transition-colors sm:flex-none ${
+                  onKeyDown={(event) => {
+                    let nextIndex: number | null = null;
+                    if (event.key === 'ArrowRight') {
+                      nextIndex = (index + 1) % VIEW_TABS.length;
+                    } else if (event.key === 'ArrowLeft') {
+                      nextIndex = (index - 1 + VIEW_TABS.length) % VIEW_TABS.length;
+                    } else if (event.key === 'Home') {
+                      nextIndex = 0;
+                    } else if (event.key === 'End') {
+                      nextIndex = VIEW_TABS.length - 1;
+                    }
+                    if (nextIndex !== null) {
+                      event.preventDefault();
+                      const nextTab = VIEW_TABS[nextIndex];
+                      if (nextTab) {
+                        selectView(nextTab.value);
+                        tabRefs.current[nextIndex]?.focus();
+                      }
+                    }
+                  }}
+                  className={`h-8 flex-1 rounded-full px-3.5 text-xs font-medium transition-colors duration-150 sm:flex-none ${
                     view === item.value
-                      ? 'bg-emerald-500 text-zinc-950 shadow-sm'
-                      : 'text-zinc-300 hover:bg-white/5 hover:text-white'
+                      ? 'bg-raised text-fg'
+                      : 'text-fg-3 hover:text-fg-2'
                   }`}
                 >
                   {item.label}
@@ -907,26 +1002,21 @@ export function App(props: AppProps = {}) {
             </div>
           </nav>
 
-          <div className="order-2 flex shrink-0 items-center gap-1.5 sm:order-3">
-            <button type="button" className={BUTTON_SECONDARY} onClick={loadDemo}>
+          <div className="order-2 flex shrink-0 items-center gap-1 sm:order-3">
+            <button type="button" className={BTN_GHOST} onClick={loadDemo}>
               Load Demo
             </button>
-            <button type="button" className={BUTTON_SECONDARY} onClick={() => setAiSettingsOpen(true)}>
+            <button type="button" className={BTN_GHOST} onClick={() => setAiSettingsOpen(true)}>
               AI Settings
             </button>
           </div>
         </div>
       </header>
 
-      <main className={view === 'watch' ? 'w-full px-2 py-1.5 sm:px-3' : 'mx-auto max-w-6xl px-4 py-6'}>
+      <main className={`${shellContainerClass} ${view === 'watch' ? 'py-2' : 'py-6'}`}>
         <div role="tabpanel" id="panel-main" aria-labelledby={`tab-${view}`}>
           {view === 'watch' ? renderWatch() : null}
-          {view === 'plan' ? (
-            <div className="space-y-6">
-              {renderPlan()}
-              <ActivityHeatmap activityLog={state.activityLog} todayIso={todayIso} days={28} />
-            </div>
-          ) : null}
+          {view === 'plan' ? renderPlan() : null}
           {view === 'library' ? renderLibrary() : null}
         </div>
       </main>
@@ -941,7 +1031,7 @@ export function App(props: AppProps = {}) {
           bonusCount={5}
           onStopForToday={() => {
             setCelebration(null);
-            setView('plan');
+            selectView('plan');
           }}
           onContinueBonus={() => setCelebration(null)}
           onDismiss={() => setCelebration(null)}

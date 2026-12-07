@@ -1,5 +1,16 @@
-import { useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { X } from 'lucide-react';
 import { formatTimestamp, type ReelSegment, type StepBookmark } from '@focusreels/core';
+import {
+  BTN_DANGER,
+  BTN_GHOST,
+  BTN_PRIMARY,
+  BTN_SECONDARY,
+  FIELD_LABEL,
+  SCRIM,
+  TACTILE_PRESS
+} from '../primitives/controls.js';
+import { useDialog } from '../primitives/useDialog.js';
 
 export interface BookmarksDrawerProps {
   bookmarks: StepBookmark[];
@@ -10,13 +21,20 @@ export interface BookmarksDrawerProps {
   onDeleteBookmark: (bookmarkId: string) => void;
 }
 
+export interface BookmarksDialogProps extends BookmarksDrawerProps {
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+const SAVED_FEEDBACK_MS = 900;
+
 function sortByTime(bookmarks: StepBookmark[]): StepBookmark[] {
   return [...bookmarks].sort(
     (a, b) => a.timestampSec - b.timestampSec || a.createdAtIso.localeCompare(b.createdAtIso)
   );
 }
 
-/** Saves, lists, jumps to, and deletes step bookmarks. */
+/** Saves, lists, jumps to, and deletes step bookmarks with inline delete confirmation. */
 export function BookmarksDrawer({
   bookmarks,
   activeReel = null,
@@ -32,12 +50,41 @@ export function BookmarksDrawer({
   const activeReelId = activeReel?.id ?? null;
   const [note, setNote] = useState(defaultNote);
   const [noteReelId, setNoteReelId] = useState(activeReelId);
+  const [justSaved, setJustSaved] = useState(false);
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelDeleteRef = useRef<HTMLButtonElement | null>(null);
+  const deleteTriggerRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const listHeadingRef = useRef<HTMLHeadingElement | null>(null);
+
   if (activeReelId !== noteReelId) {
     setNoteReelId(activeReelId);
     setNote(defaultNote);
   }
 
+  useEffect(() => {
+    if (confirmingId !== null) {
+      cancelDeleteRef.current?.focus();
+    }
+  }, [confirmingId]);
+
+  useEffect(() => {
+    return () => {
+      if (savedTimerRef.current !== null) {
+        clearTimeout(savedTimerRef.current);
+      }
+    };
+  }, []);
+
   const sorted = sortByTime(bookmarks);
+  const hasUnsavedNoteDraft = note.trim() !== defaultNote.trim();
+
+  function cancelConfirm(bookmarkId: string): void {
+    setConfirmingId(null);
+    requestAnimationFrame(() => {
+      deleteTriggerRefs.current.get(bookmarkId)?.focus();
+    });
+  }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -46,77 +93,178 @@ export function BookmarksDrawer({
     }
     onAddBookmark(note.trim());
     setNote(defaultNote);
+    setJustSaved(true);
+    if (savedTimerRef.current !== null) {
+      clearTimeout(savedTimerRef.current);
+    }
+    savedTimerRef.current = setTimeout(() => {
+      setJustSaved(false);
+      savedTimerRef.current = null;
+    }, SAVED_FEEDBACK_MS);
   }
 
   return (
-    <section aria-label="Step bookmarks" className="space-y-4 rounded-xl bg-zinc-900 p-4 text-zinc-100">
+    <section aria-label="Step bookmarks" className="space-y-5 rounded-xl border border-line bg-surface p-4 text-fg">
       <form onSubmit={handleSubmit} className="space-y-3">
-        <h2 className="text-sm font-semibold">Bookmark this step</h2>
-        <div className="flex items-baseline justify-between gap-2 text-sm">
-          <span className="truncate text-zinc-300">
-            {activeReel ? activeReel.title : 'No active step'}
-          </span>
-          <span className="flex shrink-0 gap-1 text-xs text-zinc-400">
+        <div className="flex items-baseline justify-between gap-2">
+          <h2 className="text-sm font-semibold text-fg">Bookmark this step</h2>
+          <span className="flex shrink-0 gap-1 text-xs text-fg-3">
             <span>Saves at</span>
-            <span className="tabular-nums text-zinc-200">{formatTimestamp(currentTimeSec)}</span>
+            <span className="font-medium tabular-nums text-fg-2">{formatTimestamp(currentTimeSec)}</span>
           </span>
         </div>
-        <label htmlFor={noteId} className="block text-xs text-zinc-400">
-          Note
-        </label>
-        <textarea
-          id={noteId}
-          value={note}
-          onChange={(event) => setNote(event.target.value)}
-          rows={2}
-          className="w-full rounded-lg bg-zinc-800 px-3 py-2 text-sm text-zinc-100 outline-none focus:ring-1 focus:ring-zinc-500"
-        />
-        <button
-          type="submit"
-          disabled={!activeReel}
-          className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          Save Step
-        </button>
+        <p className="truncate text-sm text-fg-2">{activeReel ? activeReel.title : 'No active step'}</p>
+        <div>
+          <label htmlFor={noteId} className={FIELD_LABEL}>
+            Note
+          </label>
+          <textarea
+            id={noteId}
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && hasUnsavedNoteDraft) {
+                event.preventDefault();
+              }
+            }}
+            rows={2}
+            className="w-full rounded-lg border border-field bg-sunken px-3 py-2 text-sm text-fg caret-accent-text placeholder:text-fg-3 transition-colors duration-150"
+          />
+        </div>
+        <div className="flex items-center gap-3">
+          <button type="submit" disabled={!activeReel} className={BTN_PRIMARY}>
+            Save Step
+          </button>
+          <span role="status" aria-live="polite" className="text-xs font-medium text-accent-text">
+            {justSaved ? 'Saved' : ''}
+          </span>
+        </div>
       </form>
 
-      <div className="space-y-2">
-        <h2 className="text-sm font-semibold">{`Saved steps (${sorted.length})`}</h2>
+      <div className="space-y-2 border-t border-line pt-4">
+        <h2 ref={listHeadingRef} tabIndex={-1} className="text-sm font-semibold text-fg outline-none">
+          {`Saved steps (${sorted.length})`}
+        </h2>
         {sorted.length === 0 ? (
-          <p className="text-sm text-zinc-400">No saved steps yet.</p>
+          <p className="text-sm text-fg-3">No saved steps yet.</p>
         ) : (
-          <ul className="space-y-2">
-            {sorted.map((bookmark) => (
-              <li key={bookmark.id} className="rounded-lg bg-zinc-800 p-2">
-                <div className="flex items-start gap-2">
-                  <button
-                    type="button"
-                    aria-label={`Jump to ${bookmark.title} at ${formatTimestamp(bookmark.timestampSec)}`}
-                    onClick={() => onJumpToBookmark(bookmark)}
-                    className="flex min-w-0 flex-1 items-baseline gap-2 text-left text-sm hover:text-emerald-300"
-                  >
-                    <span className="shrink-0 tabular-nums text-zinc-400">
-                      {formatTimestamp(bookmark.timestampSec)}
-                    </span>
-                    <span className="truncate">{bookmark.title}</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Delete bookmark ${bookmark.title}`}
-                    onClick={() => onDeleteBookmark(bookmark.id)}
-                    className="shrink-0 rounded px-2 py-1 text-xs text-zinc-400 hover:bg-zinc-700 hover:text-red-300"
-                  >
-                    Delete
-                  </button>
-                </div>
-                {bookmark.note ? (
-                  <p className="mt-1 whitespace-pre-wrap text-xs text-zinc-400">{bookmark.note}</p>
-                ) : null}
-              </li>
-            ))}
+          <ul className="divide-y divide-line rounded-lg border border-line bg-sunken/60">
+            {sorted.map((bookmark) => {
+              const isConfirming = confirmingId === bookmark.id;
+              return (
+                <li
+                  key={bookmark.id}
+                  className="p-2.5"
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape' && isConfirming) {
+                      event.preventDefault();
+                      cancelConfirm(bookmark.id);
+                    }
+                  }}
+                >
+                  <div className="flex items-start gap-2">
+                    <button
+                      type="button"
+                      aria-label={`Jump to ${bookmark.title} at ${formatTimestamp(bookmark.timestampSec)}`}
+                      onClick={() => onJumpToBookmark(bookmark)}
+                      className="flex min-w-0 flex-1 items-baseline gap-2.5 rounded-md text-left text-sm text-fg transition-colors duration-150 hover:text-accent-text"
+                    >
+                      <span className="shrink-0 text-xs font-medium tabular-nums text-fg-3">
+                        {formatTimestamp(bookmark.timestampSec)}
+                      </span>
+                      <span className="truncate font-medium">{bookmark.title}</span>
+                    </button>
+                    {isConfirming ? (
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          aria-label={`Confirm delete bookmark ${bookmark.title}`}
+                          onClick={() => {
+                            setConfirmingId(null);
+                            onDeleteBookmark(bookmark.id);
+                            listHeadingRef.current?.focus();
+                          }}
+                          className={`${BTN_DANGER} h-7 px-2 text-xs`}
+                        >
+                          Confirm
+                        </button>
+                        <button
+                          ref={cancelDeleteRef}
+                          type="button"
+                          onClick={() => cancelConfirm(bookmark.id)}
+                          className={`${BTN_SECONDARY} h-7 px-2 text-xs`}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        ref={(node) => {
+                          if (node) {
+                            deleteTriggerRefs.current.set(bookmark.id, node);
+                          } else {
+                            deleteTriggerRefs.current.delete(bookmark.id);
+                          }
+                        }}
+                        type="button"
+                        aria-label={`Delete bookmark ${bookmark.title}`}
+                        onClick={() => setConfirmingId(bookmark.id)}
+                        className={`shrink-0 rounded-md px-2 py-1 text-xs font-medium text-fg-3 hover:bg-raised hover:text-tone-alert focus-visible:text-tone-alert ${TACTILE_PRESS}`}
+                      >
+                        Delete
+                      </button>
+                    )}
+                  </div>
+                  {bookmark.note ? (
+                    <p className="mt-1 whitespace-pre-wrap pl-11 text-xs leading-relaxed text-fg-3">
+                      {bookmark.note}
+                    </p>
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>
     </section>
+  );
+}
+
+/** Accessible slide-over dialog (bottom sheet on mobile, right sheet on desktop) hosting `BookmarksDrawer`. */
+export function BookmarksDialog({ isOpen, onClose, ...drawerProps }: BookmarksDialogProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialog({ isOpen, onClose, dialogRef });
+
+  if (!isOpen) {
+    return null;
+  }
+
+  return (
+    <div
+      className={`${SCRIM} flex items-end justify-end sm:items-stretch`}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Saved bookmarks"
+        tabIndex={-1}
+        className="flex max-h-[85dvh] w-full flex-col gap-3 overflow-y-auto rounded-t-xl border-t border-line bg-overlay p-4 text-fg shadow-float backdrop-blur-md outline-none motion-safe:animate-rise-in sm:h-full sm:max-h-none sm:max-w-md sm:rounded-none sm:border-l sm:border-t-0"
+      >
+        <div className="flex items-center justify-between">
+          <span className="eyebrow">Bookmarks</span>
+          <button type="button" onClick={onClose} className={BTN_GHOST}>
+            <X aria-hidden="true" className="size-4" />
+            Close
+          </button>
+        </div>
+        <BookmarksDrawer {...drawerProps} />
+      </div>
+    </div>
   );
 }

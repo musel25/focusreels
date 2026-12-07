@@ -250,7 +250,9 @@ describe('FocusReels app integration', () => {
 
     await openTab(user, 'Watch');
     expect(await screen.findByText('Reel 1 / 3')).toBeInTheDocument();
-    expect(screen.getAllByText('AI Wrap-up').length).toBeGreaterThan(0);
+    expect(screen.getByRole('heading', { level: 2, name: 'AI Intro' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Reels' }));
+    expect(screen.getByRole('button', { name: /AI Wrap-up/ })).toBeInTheDocument();
 
     const analyzeCall = fetchImpl.mock.calls.find(([input]) => String(input) === '/api/analyze');
     expect(analyzeCall).toBeDefined();
@@ -323,13 +325,14 @@ describe('FocusReels app integration', () => {
     expect(screen.getByText('10 XP')).toBeInTheDocument();
   });
 
-  it('deletes a tutorial from the library', async () => {
+  it('deletes a tutorial from the library after inline confirmation', async () => {
     const user = userEvent.setup();
     renderApp();
     await loadDemo(user);
 
     await openTab(user, 'Library');
     await user.click(screen.getByRole('button', { name: `Delete ${DEMO_TITLE}` }));
+    await user.click(screen.getByRole('button', { name: `Confirm delete ${DEMO_TITLE}` }));
 
     expect(await screen.findByRole('heading', { name: 'No tutorials yet' })).toBeInTheDocument();
   });
@@ -451,6 +454,7 @@ describe('FocusReels app integration', () => {
 
     renderApp({ storage, fetchImpl });
 
+    await user.click(await screen.findByRole('button', { name: 'More options' }));
     const aiSplitButton = await screen.findByRole('button', { name: 'AI Split' });
     await user.click(aiSplitButton);
 
