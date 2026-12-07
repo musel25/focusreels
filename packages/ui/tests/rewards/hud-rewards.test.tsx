@@ -68,9 +68,19 @@ describe('ProgressHud', () => {
     expect(screen.getByText('3 left in set')).toBeInTheDocument();
   });
 
-  it('starts a fresh set when a set has just been completed', () => {
-    render(<ProgressHud {...hudProps} totalCompletedCount={5} />);
-    expect(screen.getByText('5 left in set')).toBeInTheDocument();
+  it('fills all pips and displays Set complete when a set has just been finished', () => {
+    const { rerender } = render(<ProgressHud {...hudProps} totalCompletedCount={5} />);
+    expect(screen.getByText('Set complete')).toBeInTheDocument();
+    const pips = screen.getAllByTestId('set-pip');
+    expect(pips).toHaveLength(5);
+    for (const pip of pips) {
+      expect(pip).toHaveAttribute('data-filled', 'true');
+    }
+
+    rerender(<ProgressHud {...hudProps} totalCompletedCount={6} />);
+    expect(screen.getByText('4 left in set')).toBeInTheDocument();
+    expect(screen.getAllByTestId('set-pip')[0]).toHaveAttribute('data-filled', 'true');
+    expect(screen.getAllByTestId('set-pip')[1]).toHaveAttribute('data-filled', 'false');
   });
 
   it('shows the full tutorial count, percent, and remaining minutes', () => {
@@ -153,7 +163,20 @@ class FakeAudioContext {
 
   createGain() {
     return {
-      gain: { setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
+      gain: {
+        setValueAtTime: vi.fn(),
+        exponentialRampToValueAtTime: vi.fn(),
+        setTargetAtTime: vi.fn()
+      },
+      connect: vi.fn()
+    };
+  }
+
+  createBiquadFilter() {
+    return {
+      type: 'lowpass',
+      frequency: { setValueAtTime: vi.fn() },
+      Q: { setValueAtTime: vi.fn() },
       connect: vi.fn()
     };
   }

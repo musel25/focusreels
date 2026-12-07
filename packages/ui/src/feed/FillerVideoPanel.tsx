@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { DEFAULT_FILLER_PRESETS, type FillerPanelSettings } from '@focusreels/core';
+import { TACTILE_PRESS } from '../primitives/controls.js';
 import { normalizePlaybackSpeed, PLAYBACK_SPEED_STEPS, stepPlaybackSpeed } from './speed.js';
 
 export const FILLER_VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
@@ -42,14 +43,13 @@ function postFillerPlaybackRate(iframe: HTMLIFrameElement | null, rate: number):
 export interface FillerVideoPanelProps {
   settings: FillerPanelSettings;
   onChange: (patch: Partial<FillerPanelSettings>) => void;
-  /** Compact mode embeds the filler flush inside the Shorts split-screen stage. */
+  /** Compact mode embeds the filler flush inside the split-screen stage with quiet hover-reveal controls. */
   compact?: boolean;
 }
 
-const BUTTON_BASE =
-  'inline-flex min-h-8 items-center justify-center rounded-full px-2.5 text-xs font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400';
-const BUTTON_IDLE = 'bg-zinc-900/80 text-zinc-200 hover:bg-zinc-800';
-const BUTTON_ACTIVE = 'bg-emerald-500/25 text-emerald-200 ring-1 ring-inset ring-emerald-400/50';
+const PILL_BASE = `inline-flex h-8 items-center justify-center rounded-full border px-2.5 text-xs font-medium ${TACTILE_PRESS}`;
+const PILL_IDLE = 'border-line bg-overlay text-fg-2 backdrop-blur-md hover:bg-raised hover:text-fg';
+const PILL_ACTIVE = 'border-accent/50 bg-accent-soft text-accent-text backdrop-blur-md';
 
 /**
  * Muted, looping filler video with preset, position and visibility controls.
@@ -104,14 +104,14 @@ export function FillerVideoPanel({ settings, onChange, compact = false }: Filler
       role="group"
       aria-label="Filler overlay speed"
       title="Overlay filler video playback speed"
-      className="inline-flex items-center rounded-full border border-white/15 bg-zinc-950/85 p-0.5 text-xs text-zinc-100 backdrop-blur"
+      className="inline-flex h-8 items-center rounded-full border border-line bg-overlay p-0.5 text-xs text-fg backdrop-blur-md"
     >
       <button
         type="button"
         aria-label="Slower filler"
         disabled={speed <= FILLER_SPEED_STEPS[0]}
         onClick={() => onChange({ playbackRate: stepPlaybackSpeed(speed, -1) })}
-        className="inline-flex size-7 items-center justify-center rounded-full text-sm font-bold hover:bg-white/10 disabled:opacity-35"
+        className={`inline-flex size-7 items-center justify-center rounded-full text-sm font-medium text-fg-2 hover:bg-raised hover:text-fg disabled:opacity-50 ${TACTILE_PRESS}`}
       >
         −
       </button>
@@ -120,7 +120,7 @@ export function FillerVideoPanel({ settings, onChange, compact = false }: Filler
         aria-label="Reset filler speed"
         title="Click to reset overlay filler video speed to 1x"
         onClick={() => onChange({ playbackRate: 1 })}
-        className="min-w-10 px-1 text-center text-[11px] font-semibold tabular-nums hover:text-emerald-300"
+        className="min-w-10 px-1 text-center text-xs font-medium tabular-nums text-fg hover:text-accent-text"
       >
         {`${speed}x`}
       </button>
@@ -129,7 +129,7 @@ export function FillerVideoPanel({ settings, onChange, compact = false }: Filler
         aria-label="Faster filler"
         disabled={speed >= FILLER_SPEED_STEPS[FILLER_SPEED_STEPS.length - 1]!}
         onClick={() => onChange({ playbackRate: stepPlaybackSpeed(speed, 1) })}
-        className="inline-flex size-7 items-center justify-center rounded-full text-sm font-bold hover:bg-white/10 disabled:opacity-35"
+        className={`inline-flex size-7 items-center justify-center rounded-full text-sm font-medium text-fg-2 hover:bg-raised hover:text-fg disabled:opacity-50 ${TACTILE_PRESS}`}
       >
         +
       </button>
@@ -145,7 +145,7 @@ export function FillerVideoPanel({ settings, onChange, compact = false }: Filler
       <section
         aria-label="Filler video"
         data-position={settings.position}
-        className="relative h-full w-full overflow-hidden bg-black [container-type:size]"
+        className="group/filler relative h-full w-full overflow-hidden bg-sunken [container-type:size]"
       >
         <iframe
           ref={iframeRef}
@@ -157,11 +157,12 @@ export function FillerVideoPanel({ settings, onChange, compact = false }: Filler
           className="absolute left-1/2 top-1/2 h-[max(100cqh,calc(100cqw*9/16))] w-[max(100cqw,calc(100cqh*16/9))] -translate-x-1/2 -translate-y-1/2 border-0"
         />
 
+        {/* Quiet controls fade away until hovered, focused, or used on touch */}
         <div
-          className={`pointer-events-none absolute inset-x-0 z-10 flex flex-wrap items-center justify-between gap-2 p-2 ${
+          className={`pointer-events-none absolute inset-x-0 z-10 flex flex-wrap items-center justify-between gap-2 p-2 opacity-0 transition-opacity duration-200 ease-calm group-hover/filler:opacity-100 group-focus-within/filler:opacity-100 pointer-coarse:opacity-85 ${
             controlsAtBottom
-              ? 'bottom-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent'
-              : 'top-0 bg-gradient-to-b from-black/80 via-black/35 to-transparent'
+              ? 'bottom-0 bg-gradient-to-t from-canvas/85 via-canvas/40 to-transparent'
+              : 'top-0 bg-gradient-to-b from-canvas/85 via-canvas/40 to-transparent'
           }`}
         >
           <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
@@ -174,10 +175,10 @@ export function FillerVideoPanel({ settings, onChange, compact = false }: Filler
                   onChange({ presetName: next.name, videoId: next.videoId });
                 }
               }}
-              className="min-h-8 rounded-full border border-white/15 bg-zinc-950/85 px-2.5 text-xs text-zinc-100 backdrop-blur"
+              className="h-8 rounded-full border border-line bg-overlay px-2.5 text-xs text-fg backdrop-blur-md"
             >
               {DEFAULT_FILLER_PRESETS.map((item) => (
-                <option key={item.videoId} value={item.videoId}>
+                <option key={item.videoId} value={item.videoId} className="bg-surface text-fg">
                   {item.name}
                 </option>
               ))}
@@ -188,7 +189,7 @@ export function FillerVideoPanel({ settings, onChange, compact = false }: Filler
                 type="button"
                 aria-pressed={settings.position === 'top'}
                 onClick={() => onChange({ position: 'top' })}
-                className={`${BUTTON_BASE} ${settings.position === 'top' ? BUTTON_ACTIVE : BUTTON_IDLE}`}
+                className={`${PILL_BASE} ${settings.position === 'top' ? PILL_ACTIVE : PILL_IDLE}`}
               >
                 Top
               </button>
@@ -196,7 +197,7 @@ export function FillerVideoPanel({ settings, onChange, compact = false }: Filler
                 type="button"
                 aria-pressed={settings.position === 'bottom'}
                 onClick={() => onChange({ position: 'bottom' })}
-                className={`${BUTTON_BASE} ${settings.position === 'bottom' ? BUTTON_ACTIVE : BUTTON_IDLE}`}
+                className={`${PILL_BASE} ${settings.position === 'bottom' ? PILL_ACTIVE : PILL_IDLE}`}
               >
                 Bottom
               </button>
@@ -204,7 +205,7 @@ export function FillerVideoPanel({ settings, onChange, compact = false }: Filler
                 type="button"
                 aria-pressed={settings.position === 'side'}
                 onClick={() => onChange({ position: 'side' })}
-                className={`${BUTTON_BASE} ${settings.position === 'side' ? BUTTON_ACTIVE : BUTTON_IDLE}`}
+                className={`${PILL_BASE} ${settings.position === 'side' ? PILL_ACTIVE : PILL_IDLE}`}
               >
                 Side
               </button>
@@ -214,7 +215,7 @@ export function FillerVideoPanel({ settings, onChange, compact = false }: Filler
           <button
             type="button"
             onClick={() => onChange({ enabled: false })}
-            className={`pointer-events-auto ${BUTTON_BASE} ${BUTTON_IDLE}`}
+            className={`pointer-events-auto ${PILL_BASE} ${PILL_IDLE}`}
           >
             Hide filler
           </button>
@@ -223,7 +224,7 @@ export function FillerVideoPanel({ settings, onChange, compact = false }: Filler
         {isValidId ? null : (
           <p
             role="alert"
-            className="absolute bottom-2 left-2 z-10 rounded-full bg-black/80 px-2.5 py-1 text-xs text-amber-300"
+            className="absolute bottom-2 left-2 z-10 rounded-full border border-tone-alert/30 bg-overlay px-2.5 py-1 text-xs font-medium text-tone-alert backdrop-blur-md"
           >
             Invalid video ID. Showing the default preset.
           </p>
@@ -236,21 +237,21 @@ export function FillerVideoPanel({ settings, onChange, compact = false }: Filler
     <section
       aria-label="Filler video"
       data-position={settings.position}
-      className="flex min-w-0 flex-col gap-3 rounded-2xl border border-white/10 bg-white/5 p-3"
+      className="flex min-w-0 flex-col gap-3 rounded-xl border border-line bg-surface p-4 text-fg"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-medium text-slate-100">Filler video</h3>
+        <h3 className="text-sm font-medium text-fg">Filler video</h3>
         <button
           type="button"
           onClick={() => onChange({ enabled: !settings.enabled })}
-          className={`${BUTTON_BASE} ${settings.enabled ? BUTTON_IDLE : BUTTON_ACTIVE}`}
+          className={`${PILL_BASE} ${settings.enabled ? PILL_IDLE : PILL_ACTIVE}`}
         >
           {settings.enabled ? 'Hide filler' : 'Show filler'}
         </button>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <label className="flex min-w-0 items-center gap-2 text-xs text-slate-400">
+        <label className="flex min-w-0 items-center gap-2 text-xs text-fg-3">
           <span>Preset</span>
           <select
             aria-label="Filler preset"
@@ -261,10 +262,10 @@ export function FillerVideoPanel({ settings, onChange, compact = false }: Filler
                 onChange({ presetName: next.name, videoId: next.videoId });
               }
             }}
-            className="min-h-9 min-w-0 max-w-full rounded-lg border border-white/10 bg-slate-900 px-2 text-xs text-slate-100"
+            className="h-9 min-w-0 max-w-full rounded-lg border border-field bg-sunken px-2.5 text-xs text-fg"
           >
             {DEFAULT_FILLER_PRESETS.map((item) => (
-              <option key={item.videoId} value={item.videoId}>
+              <option key={item.videoId} value={item.videoId} className="bg-surface text-fg">
                 {item.name}
               </option>
             ))}
@@ -278,7 +279,7 @@ export function FillerVideoPanel({ settings, onChange, compact = false }: Filler
             type="button"
             aria-pressed={settings.position === 'top'}
             onClick={() => onChange({ position: 'top' })}
-            className={`${BUTTON_BASE} ${settings.position === 'top' ? BUTTON_ACTIVE : BUTTON_IDLE}`}
+            className={`${PILL_BASE} ${settings.position === 'top' ? PILL_ACTIVE : PILL_IDLE}`}
           >
             Top
           </button>
@@ -286,7 +287,7 @@ export function FillerVideoPanel({ settings, onChange, compact = false }: Filler
             type="button"
             aria-pressed={settings.position === 'bottom'}
             onClick={() => onChange({ position: 'bottom' })}
-            className={`${BUTTON_BASE} ${settings.position === 'bottom' ? BUTTON_ACTIVE : BUTTON_IDLE}`}
+            className={`${PILL_BASE} ${settings.position === 'bottom' ? PILL_ACTIVE : PILL_IDLE}`}
           >
             Bottom
           </button>
@@ -294,7 +295,7 @@ export function FillerVideoPanel({ settings, onChange, compact = false }: Filler
             type="button"
             aria-pressed={settings.position === 'side'}
             onClick={() => onChange({ position: 'side' })}
-            className={`${BUTTON_BASE} ${settings.position === 'side' ? BUTTON_ACTIVE : BUTTON_IDLE}`}
+            className={`${PILL_BASE} ${settings.position === 'side' ? PILL_ACTIVE : PILL_IDLE}`}
           >
             Side
           </button>
@@ -302,14 +303,14 @@ export function FillerVideoPanel({ settings, onChange, compact = false }: Filler
       </div>
 
       {isValidId ? null : (
-        <p role="alert" className="text-xs text-amber-300">
+        <p role="alert" className="text-xs font-medium text-tone-alert">
           Invalid video ID. Showing the default preset.
         </p>
       )}
-      {preset ? <p className="text-xs text-slate-400">{preset.description}</p> : null}
+      {preset ? <p className="text-xs text-fg-3">{preset.description}</p> : null}
 
       {showFrame ? (
-        <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black">
+        <div className="relative aspect-video w-full overflow-hidden rounded-lg bg-sunken">
           <iframe
             ref={iframeRef}
             src={buildFillerEmbedUrl(videoId)}

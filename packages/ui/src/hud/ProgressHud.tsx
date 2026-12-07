@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { formatTimestamp } from '@focusreels/core';
 
 export interface ProgressHudProps {
@@ -47,10 +48,10 @@ function Meter({ label, percent, valueText, fillClassName }: MeterProps) {
       aria-valuemax={100}
       aria-valuenow={rounded}
       aria-valuetext={valueText}
-      className="h-1.5 w-full overflow-hidden rounded-full bg-white/10"
+      className="h-[2px] w-full overflow-hidden rounded-full bg-line-strong"
     >
       <div
-        className={`h-full rounded-full transition-[width] duration-300 ${fillClassName}`}
+        className={`h-full rounded-full transition-[width] duration-[360ms] ease-calm ${fillClassName}`}
         style={{ width: `${rounded}%` }}
       />
     </div>
@@ -58,8 +59,8 @@ function Meter({ label, percent, valueText, fillClassName }: MeterProps) {
 }
 
 /**
- * Compact three-level progress bar strip designed to sit unobtrusively above
- * the Shorts stage: current reel, today's goal + micro-set, and full tutorial.
+ * Quiet hairline three-level progress strip sitting unobtrusively above the stage:
+ * current reel, today's goal + micro-set pips, full tutorial, streak, and XP.
  */
 export function ProgressHud({
   reelIndex,
@@ -86,21 +87,40 @@ export function ProgressHud({
   const tutorialPercent = Math.round(percentOf(tutorialDone, total));
   const remainingMinutes = seconds(remainingSec) > 0 ? Math.ceil(seconds(remainingSec) / 60) : 0;
 
-  // Micro-set position follows the same count that core uses for the set bonus.
+  // Keep the final pip filled when a micro-set has just been completed.
   const setSize = Math.max(1, Math.round(Number.isFinite(reelsPerSet) ? reelsPerSet : 1));
-  const doneInSet = tutorialDone % setSize;
+  const isSetFull = tutorialDone > 0 && tutorialDone % setSize === 0;
+  const doneInSet = isSetFull ? setSize : tutorialDone % setSize;
   const remainingInSet = setSize - doneInSet;
+  const setLabel = remainingInSet === 0 ? 'Set complete' : `${remainingInSet} left in set`;
+
+  // Track XP delta and newly filled pip index during render so animations run only on live updates.
+  const [prevXp, setPrevXp] = useState(xp);
+  const [xpToast, setXpToast] = useState<{ id: number; amount: number } | null>(null);
+  if (xp !== prevXp) {
+    setPrevXp(xp);
+    if (xp > prevXp) {
+      setXpToast((prev) => ({ id: (prev?.id ?? 0) + 1, amount: xp - prevXp }));
+    }
+  }
+
+  const [prevDoneInSet, setPrevDoneInSet] = useState(doneInSet);
+  const [poppedPipIndex, setPoppedPipIndex] = useState<number | null>(null);
+  if (doneInSet !== prevDoneInSet) {
+    setPrevDoneInSet(doneInSet);
+    setPoppedPipIndex(doneInSet > prevDoneInSet ? doneInSet - 1 : null);
+  }
 
   return (
     <section
       aria-label="Study progress"
-      className="w-full rounded-xl border border-white/10 bg-zinc-900/75 px-3 py-1.5 text-zinc-100 backdrop-blur"
+      className="w-full border-b border-line pb-2 text-fg"
     >
-      <div className="grid grid-cols-1 gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,1.15fr)_auto] md:items-center md:gap-3">
-        <div className="min-w-0 space-y-1">
-          <div className="flex items-baseline justify-between gap-2 text-[11px]">
-            <span className="font-semibold text-zinc-100">{`Reel ${reelNumber} / ${total}`}</span>
-            <span className="tabular-nums text-zinc-400">
+      <div className="grid grid-cols-2 gap-x-4 gap-y-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,1.15fr)_auto] md:items-center md:gap-x-6">
+        <div className="min-w-0 space-y-1.5">
+          <div className="flex items-baseline justify-between gap-2 text-xs">
+            <span className="font-medium tabular-nums text-fg">{`Reel ${reelNumber} / ${total}`}</span>
+            <span className="tabular-nums text-fg-3">
               {`${formatTimestamp(elapsed)} / ${formatTimestamp(duration)}`}
             </span>
           </div>
@@ -108,27 +128,33 @@ export function ProgressHud({
             label="Current reel progress"
             percent={percentOf(elapsed, duration)}
             valueText={`${formatTimestamp(elapsed)} of ${formatTimestamp(duration)}`}
-            fillClassName="bg-sky-400"
+            fillClassName="bg-fg-2/60"
           />
         </div>
 
-        <div className="min-w-0 space-y-1">
-          <div className="flex items-center justify-between gap-2 text-[11px]">
-            <span className="flex items-center gap-1.5">
-              <span className="font-semibold text-zinc-100">Today</span>
-              <span className="flex gap-0.5" aria-hidden="true">
-                {Array.from({ length: setSize }, (_, index) => (
-                  <span
-                    key={index}
-                    className={`h-1.5 w-1.5 rounded-full ${index < doneInSet ? 'bg-emerald-400' : 'bg-zinc-700'}`}
-                  />
-                ))}
+        <div className="min-w-0 space-y-1.5">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className="font-medium text-fg">Today</span>
+              <span className="hidden gap-1 sm:flex" aria-hidden="true">
+                {Array.from({ length: setSize }, (_, index) => {
+                  const filled = index < doneInSet;
+                  const shouldPop = filled && poppedPipIndex === index;
+                  return (
+                    <span
+                      key={index}
+                      data-testid="set-pip"
+                      data-filled={filled ? 'true' : 'false'}
+                      className={`h-1.5 w-1.5 rounded-full transition-colors duration-300 ${
+                        filled ? 'bg-accent' : 'bg-raised'
+                      } ${shouldPop ? 'motion-safe:animate-pip-pop' : ''}`}
+                    />
+                  );
+                })}
               </span>
-              <span className="text-[10px] font-medium text-zinc-400">
-                {`${remainingInSet} left in set`}
-              </span>
+              <span className="hidden truncate text-xs text-fg-3 lg:inline">{setLabel}</span>
             </span>
-            <span className="tabular-nums text-zinc-300">
+            <span className="shrink-0 tabular-nums text-fg-2">
               {`${todayDone} / ${todayTarget} reels today`}
             </span>
           </div>
@@ -136,35 +162,43 @@ export function ProgressHud({
             label="Daily goal progress"
             percent={percentOf(todayDone, todayTarget)}
             valueText={`${todayDone} of ${todayTarget} reels today`}
-            fillClassName="bg-emerald-400"
+            fillClassName="bg-accent"
           />
         </div>
 
-        <div className="min-w-0 space-y-1">
-          <div className="flex items-baseline justify-between gap-2 text-[11px]">
+        <div className="col-span-2 min-w-0 space-y-1.5 md:col-span-1">
+          <div className="flex items-baseline justify-between gap-2 text-xs">
             <span className="flex items-baseline gap-1.5">
-              <span className="font-semibold text-zinc-100">Tutorial</span>
-              <span className="tabular-nums text-zinc-400">{`${tutorialPercent}%`}</span>
+              <span className="font-medium text-fg">Tutorial</span>
+              <span className="tabular-nums text-fg-3">{`${tutorialPercent}%`}</span>
             </span>
-            <span className="flex items-baseline gap-1.5 tabular-nums text-zinc-300">
+            <span className="flex items-baseline gap-2 tabular-nums text-fg-2">
               <span>{`${tutorialDone} / ${total} reels`}</span>
-              <span className="text-zinc-400">{`${remainingMinutes} min left`}</span>
+              <span className="text-fg-3">{`${remainingMinutes} min left`}</span>
             </span>
           </div>
           <Meter
             label="Tutorial progress"
             percent={percentOf(tutorialDone, total)}
             valueText={`${tutorialPercent}% complete`}
-            fillClassName="bg-violet-400"
+            fillClassName="bg-accent/50"
           />
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-          <span className="rounded-full bg-amber-400/15 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
-            {`${streakDays}-day streak`}
-          </span>
-          <span className="rounded-full bg-emerald-400/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+        <div className="col-span-2 flex shrink-0 items-center justify-end gap-3 text-xs tabular-nums md:col-span-1">
+          <span className="font-medium text-tone-streak">{`${streakDays}-day streak`}</span>
+          <span className="relative font-semibold text-accent-text">
             {`${xp} XP`}
+            {xpToast ? (
+              <span
+                key={xpToast.id}
+                aria-hidden="true"
+                onAnimationEnd={() => setXpToast(null)}
+                className="pointer-events-none absolute -top-4 right-0 whitespace-nowrap text-xs font-semibold tabular-nums text-accent-text motion-safe:animate-xp-rise"
+              >
+                {`+${xpToast.amount} XP`}
+              </span>
+            ) : null}
           </span>
         </div>
       </div>
