@@ -1,2 +1,247 @@
 @import "tailwindcss";
 @source "../../../packages/ui/src";
+
+@theme {
+  /* Warm-graphite neutral surface ladder (hue 75, chroma <= 0.006) */
+  --color-canvas: oklch(0.150 0.005 75);
+  --color-sunken: oklch(0.125 0.004 75);
+  --color-surface: oklch(0.195 0.005 75);
+  --color-raised: oklch(0.245 0.006 75);
+  --color-hover: oklch(0.280 0.006 75);
+  --color-overlay: oklch(0.140 0.005 75 / 0.80);
+  --color-scrim: oklch(0.100 0 0 / 0.62);
+
+  /* Hairlines and borders */
+  --color-line: oklch(0.980 0.005 75 / 0.09);
+  --color-line-strong: oklch(0.980 0.005 75 / 0.16);
+  --color-field: oklch(0.520 0.010 75);
+
+  /* Text hierarchy (AA / AAA contrast on canvas, surface, and raised) */
+  --color-fg: oklch(0.955 0.005 75);
+  --color-fg-2: oklch(0.820 0.007 75);
+  --color-fg-3: oklch(0.720 0.008 75);
+
+  /* Single restrained accent: desaturated sage-teal (chroma ~0.075) */
+  --color-accent: oklch(0.780 0.075 182);
+  --color-accent-hover: oklch(0.820 0.070 182);
+  --color-accent-ink: oklch(0.180 0.005 75);
+  --color-accent-text: oklch(0.860 0.060 182);
+  --color-accent-soft: oklch(0.780 0.075 182 / 0.14);
+  --color-focus: oklch(0.860 0.060 182);
+
+  /* Muted semantic tones (used strictly for meaning) */
+  --color-tone-example: oklch(0.830 0.045 250);
+  --color-tone-filler: oklch(0.800 0.008 75);
+  --color-tone-streak: oklch(0.860 0.075 85);
+  --color-tone-alert: oklch(0.840 0.095 35);
+
+  /* Typography & elevation */
+  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --shadow-float: 0 20px 48px -18px oklch(0 0 0 / 0.72);
+
+  /* Calm motion tokens */
+  --ease-calm: cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-fade-in: fade-in 200ms var(--ease-calm) both;
+  --animate-rise-in: rise-in 220ms var(--ease-calm) both;
+  --animate-pip-pop: pip-pop 320ms var(--ease-calm);
+  --animate-check-draw: check-draw 360ms var(--ease-calm) both;
+  --animate-xp-rise: xp-rise 900ms var(--ease-calm) both;
+  --animate-ring-draw: ring-draw 700ms var(--ease-calm) both;
+  --animate-center-flash: center-flash 480ms var(--ease-calm) both;
+
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes rise-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+  @keyframes pip-pop {
+    0% {
+      transform: scale(0.6);
+    }
+    60% {
+      transform: scale(1.25);
+    }
+    100% {
+      transform: scale(1);
+    }
+  }
+  @keyframes check-draw {
+    from {
+      stroke-dashoffset: 24;
+    }
+  }
+  @keyframes xp-rise {
+    0% {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    20% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+      transform: translateY(-14px);
+    }
+  }
+  @keyframes ring-draw {
+    from {
+      stroke-dashoffset: 151;
+    }
+  }
+  @keyframes center-flash {
+    0% {
+      opacity: 0;
+      transform: scale(0.9);
+    }
+    25% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    100% {
+      opacity: 0;
+      transform: scale(1.08);
+    }
+  }
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    --chrome-desktop: 156px;
+  }
+
+  body {
+    @apply bg-canvas text-fg antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--color-accent) 28%, transparent);
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--color-fg) 20%, transparent) transparent;
+  }
+}
+
+@utility eyebrow {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-fg-3);
+}
+
+/* Custom hairline scrub track for ReelsFeed — preserves native <input type="range"> semantics */
+.reel-scrub {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  height: 20px;
+  cursor: pointer;
+}
+
+.reel-scrub::-webkit-slider-runnable-track {
+  height: 2px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right,
+    color-mix(in oklab, var(--color-fg) 92%, transparent) var(--elapsed, 0%),
+    color-mix(in oklab, var(--color-fg) 22%, transparent) var(--elapsed, 0%)
+  );
+  transition: height 180ms var(--ease-calm);
+}
+
+.reel-scrub::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  margin-top: -5px;
+  background: var(--color-fg);
+  box-shadow: 0 0 0 2px var(--color-canvas);
+  opacity: 0;
+  transform: scale(0.65);
+  transition: opacity 150ms var(--ease-calm), transform 180ms var(--ease-calm), margin-top 180ms var(--ease-calm);
+}
+
+.reel-scrub:hover::-webkit-slider-runnable-track,
+.reel-scrub:focus-visible::-webkit-slider-runnable-track {
+  height: 5px;
+}
+
+.reel-scrub:hover::-webkit-slider-thumb,
+.reel-scrub:focus-visible::-webkit-slider-thumb {
+  margin-top: -3.5px;
+  opacity: 1;
+  transform: scale(1);
+}
+
+.reel-scrub::-moz-range-track {
+  height: 2px;
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--color-fg) 22%, transparent);
+  transition: height 180ms var(--ease-calm);
+}
+
+.reel-scrub::-moz-range-progress {
+  height: 2px;
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--color-fg) 92%, transparent);
+}
+
+.reel-scrub::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--color-fg);
+  box-shadow: 0 0 0 2px var(--color-canvas);
+  opacity: 0;
+  transition: opacity 150ms var(--ease-calm);
+}
+
+.reel-scrub:hover::-moz-range-track,
+.reel-scrub:focus-visible::-moz-range-track,
+.reel-scrub:hover::-moz-range-progress,
+.reel-scrub:focus-visible::-moz-range-progress {
+  height: 5px;
+}
+
+.reel-scrub:hover::-moz-range-thumb,
+.reel-scrub:focus-visible::-moz-range-thumb {
+  opacity: 1;
+}
+
+@media (pointer: coarse) {
+  .reel-scrub {
+    height: 28px;
+  }
+  .reel-scrub::-webkit-slider-thumb,
+  .reel-scrub::-moz-range-thumb {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reel-scrub::-webkit-slider-runnable-track,
+  .reel-scrub::-webkit-slider-thumb,
+  .reel-scrub::-moz-range-track,
+  .reel-scrub::-moz-range-thumb {
+    transition: none;
+  }
+}
