@@ -35,6 +35,8 @@ FOCUSREELS_COURSE_AI_PROVIDER=chatgpt npm run dev
 
 Open `http://localhost:5173`. Expand **ChatGPT connection** and select **Continue with ChatGPT**. Complete the sign-in in your browser. FocusReels uses the connected plan for eligible requests. The backend stores the session and import jobs under `~/.local/state/focusreels` by default. Set `FOCUSREELS_STATE_DIR` to use a different location. [ChatGPT plan usage](https://developers.openai.com/siwc/token-sharing-open-source)
 
+For a video you also have as a local file, open **Add video frames** in the import form and choose the matching file. FocusReels samples up to 32 timestamped stills in the browser. The original video stays on your device. The local backend holds the stills in memory for that import and sends them to ChatGPT with captions and chapters. **Plan** shows how many frames the analysis used. Imports without usable frames use the caption and chapter path.
+
 For an API provider or Ollama, set `FOCUSREELS_COURSE_AI_PROVIDER` to `gemini`, `openai-compatible`, or `ollama`. Set `GEMINI_API_KEY` or `OPENAI_API_KEY` for the corresponding API. For Ollama, set `FOCUSREELS_COURSE_AI_MODEL` to a model installed on the server. Keep hosted AI endpoints behind access controls before adding a provider key. [Deployment setup](docs/deployment.md)
 
 ## Checks

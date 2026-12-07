@@ -3,7 +3,7 @@ import { access, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type {
-  CourseImportJob, CourseOutline, CourseUnavailable, TranscriptCue, VideoMetadata
+  CourseFrame, CourseImportJob, CourseOutline, CourseUnavailable, CourseVisualInput, TranscriptCue, VideoMetadata
 } from '@focusreels/core';
 
 import { claimJob, fileError } from './claims';
@@ -34,6 +34,7 @@ export interface CourseJobRecord {
   manifestComplete: boolean;
   duplicateCount: number;
   useBasic?: boolean;
+  visualFramesSupplied?: number;
 }
 
 type SourceReader = ReturnType<typeof createSourceReader>;
@@ -155,7 +156,13 @@ export function publicJob(record: CourseJobRecord): CourseImportJob {
       modules: groupModules(results),
       unavailable,
       duplicateCount: record.duplicateCount,
-      basic: results.some(result => result.basic)
+      basic: results.some(result => result.basic),
+      ...(record.visualFramesSupplied && {
+        visualEvidence: {
+          supplied: record.visualFramesSupplied,
+          used: results.reduce((count, result) => count + (result.visualFramesUsed ?? 0), 0)
+        }
+      })
     };
   }
   return { ...record.job, processed, total: record.entries.length, ...(title ? { title } : {}), ...(outline ? { outline } : {}) };
@@ -228,7 +235,8 @@ async function studyVideo(
   record: CourseJobRecord,
   reader: SourceReader,
   analyze: CourseAnalyzer | undefined,
-  save: () => Promise<void>
+  save: () => Promise<void>,
+  frames?: readonly CourseFrame[]
 ) {
   const video = entry.metadata;
   if (!video || (entry.completed && !entry.windows)) return;
@@ -242,7 +250,7 @@ async function studyVideo(
   const windows = planWindows(video, entry.cues);
   await save();
   for (const window of windows.slice(results.length)) {
-    results.push(await analyzeWindow(video, window, entry.cues, record.useBasic ? undefined : analyze));
+    results.push(await analyzeWindow(video, window, entry.cues, record.useBasic ? undefined : analyze, frames));
     await save();
   }
   entry.completed = results;
@@ -281,9 +289,13 @@ export async function runImport(
   record: CourseJobRecord,
   reader: SourceReader,
   analyze: CourseAnalyzer | undefined,
-  save: () => Promise<void>
+  save: () => Promise<void>,
+  visualContext?: CourseVisualInput
 ) {
   record.job.status = 'running';
+  if (record.visualFramesSupplied && !visualContext && !record.useBasic) {
+    record.job.message = 'The video frames are no longer available. Remaining lessons use captions and chapters.';
+  }
   await save();
   try {
     await loadManifest(record, reader, save);
@@ -294,7 +306,12 @@ export async function runImport(
         await loadMetadata(record.entries.slice(index).filter(needsMetadata).slice(0, YOUTUBE_PAGE_SIZE),
           reader, save);
       }
-      await studyVideo(entry, record, reader, analyze, save);
+      const sameDuration = visualContext && entry.metadata &&
+        Math.abs(visualContext.durationSec - entry.metadata.durationSec) <= 2;
+      if (visualContext && entry.metadata && !sameDuration) {
+        record.job.message = 'The local video duration differs from the linked video. The outline uses captions and chapters.';
+      }
+      await studyVideo(entry, record, reader, analyze, save, sameDuration ? visualContext.frames : undefined);
     }
     if (!record.entries.some(entry => entry.completed)) {
       const single = 'videoId' in record.source;

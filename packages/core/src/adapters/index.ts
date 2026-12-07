@@ -25,6 +25,7 @@ import type {
   VideoMetadata,
   YouTubeChapter
 } from '../types.js';
+import { MAX_COURSE_FRAMES } from '../types.js';
 import { localDateIso } from '../course/index.js';
 import { mergeCourseRanges } from '../course/ranges.js';
 import { diffDaysIso } from '../planner/dates.js';
@@ -352,13 +353,17 @@ function normalizeCourseOutline(raw: unknown): CourseOutline | null {
       return lessons.length > 0 ? { id: module.id, title: module.title, lessons } : null;
     })
     .filter(isDefined);
+  const evidence = isRecord(raw.visualEvidence) ? raw.visualEvidence : undefined;
+  const supplied = Math.min(MAX_COURSE_FRAMES, Math.floor(nonNeg(evidence?.supplied)));
+  const used = Math.min(supplied, Math.floor(nonNeg(evidence?.used)));
   return {
     title: raw.title,
     videos,
     modules,
     unavailable: asArray(raw.unavailable).map(normalizeCourseUnavailable).filter(isDefined),
     duplicateCount: Math.floor(nonNeg(raw.duplicateCount)),
-    basic: bool(raw.basic, false)
+    basic: bool(raw.basic, false),
+    ...(supplied > 0 && { visualEvidence: { supplied, used } })
   };
 }
 

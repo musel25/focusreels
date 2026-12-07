@@ -1,6 +1,8 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { CourseFrame } from '@focusreels/core';
 import { Hono } from 'hono';
+import { CourseFramesUnsupportedError } from '../courses/visual-context';
 import { credentialStore } from './credentials';
 import {
   ChatGptError,
@@ -358,14 +360,18 @@ export function createChatGptProvider({
     }
   });
 
-  async function analyze(prompt: string, responseSchema: Record<string, unknown>): Promise<string> {
+  async function analyze(
+    prompt: string,
+    responseSchema: Record<string, unknown>,
+    frames?: readonly CourseFrame[]
+  ): Promise<string> {
     if (signOutTask) throw new ChatGptError('needs-sign-in', NEED_SIGN_IN);
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(ANALYSIS_TIMEOUT_MS)]);
     analyses.add(controller);
     async function request(token: string) {
       signal.throwIfAborted();
-      const text = await responses.analyze(token, prompt, responseSchema, signal);
+      const text = await responses.analyze(token, prompt, responseSchema, signal, frames);
       signal.throwIfAborted();
       return text;
     }
@@ -380,6 +386,7 @@ export function createChatGptProvider({
       }
     } catch (error) {
       if (controller.signal.aborted) throw new ChatGptError('needs-sign-in', NEED_SIGN_IN);
+      if (error instanceof CourseFramesUnsupportedError) throw error;
       const failure = analysisError(error, now);
       if (failure.code === 'needs-sign-in') {
         needsReauthorization = true;

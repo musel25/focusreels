@@ -2,7 +2,7 @@
 
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -12,7 +12,8 @@ import type { CourseImportJob } from '@focusreels/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createCourseRouter } from '../../server/courses';
-import { analyzeWindow, planWindows } from '../../server/courses/outline';
+import { analyzeWindow, planWindows, type CourseAnalyzer } from '../../server/courses/outline';
+import { CourseFramesUnsupportedError } from '../../server/courses/visual-context';
 
 const firstId = 'AbCdEf12345';
 const secondId = 'GHiJKl67890';
@@ -20,6 +21,7 @@ const playlistId = 'PLabcdefghijklmnopqrstuvwxyz';
 const playlistUrl = `https://www.youtube.com/playlist?list=${playlistId}`;
 const watchUrl = `https://www.youtube.com/watch?v=${firstId}`;
 const timedtextUrl = 'https://www.youtube.com/api/timedtext?lang=en';
+const jpeg = 'data:image/jpeg;base64,/9j/4Q==';
 type Router = ReturnType<typeof createCourseRouter>;
 
 describe('course lesson anchors', () => {
@@ -47,6 +49,26 @@ describe('course lesson anchors', () => {
     const cues = [{ startSec: 600, durationSec: 5, text: 'Join the two tables.' }];
     const result = await analyzeWindow(metadata, window, cues, async () => outline('Join data', [0, 604]));
     expect(result.basic).toBe(true);
+  });
+
+  it('accepts a frame timestamp to split a lesson with no captions', async () => {
+    const frames = [{ timeSec: 300, imageDataUrl: jpeg }, { timeSec: 700, imageDataUrl: jpeg }];
+    const analyze = vi.fn<CourseAnalyzer>().mockResolvedValue(outline('The silent demo', [0, 300]));
+    const result = await analyzeWindow(metadata, { startSec: 0, endSec: 600 }, [], analyze, frames);
+    expect(analyze).toHaveBeenCalledWith(expect.stringContaining('frame timestamps'), expect.any(Object), frames.slice(0, 1));
+    expect(result.visualFramesUsed).toBe(1);
+    expect(result.lessons.map(({ startSec, endSec }) => [startSec, endSec])).toEqual([[0, 300], [300, 600]]);
+  });
+
+  it('falls back to captions when the selected model rejects images', async () => {
+    const cues = [{ startSec: 310, durationSec: 8, text: 'Now try another query.' }];
+    const analyze = vi.fn<CourseAnalyzer>().mockRejectedValueOnce(new CourseFramesUnsupportedError())
+      .mockResolvedValueOnce(outline('Queries', [0, 310]));
+    const result = await analyzeWindow(metadata, { startSec: 0, endSec: 600 }, cues, analyze, [{ timeSec: 300, imageDataUrl: jpeg }]);
+    expect(analyze).toHaveBeenCalledTimes(2);
+    expect(analyze.mock.calls[1]?.[2]).toBeUndefined();
+    expect(result.visualFramesUsed).toBeUndefined();
+    expect(result.lessons.map(({ startSec }) => startSec)).toEqual([0, 310]);
   });
 });
 
@@ -121,6 +143,46 @@ describe('course import jobs', () => {
     directory = await mkdtemp(join(tmpdir(), 'focusreels-courses-'));
   });
   afterEach(() => rm(directory, { recursive: true, force: true }));
+
+  it('keeps frame imports local and rejects non-JPEG URLs', async () => {
+    const visualContext = { durationSec: 600, frames: [{ timeSec: 300, imageDataUrl: jpeg }] };
+    const publicApp = createCourseRouter({ directory });
+    expect((await post(publicApp, '/jobs', { url: watchUrl, visualContext })).status).toBe(403);
+    const local = createCourseRouter({ directory, allowLocalVisualContext: true, analyze: vi.fn() });
+    expect(await (await local.request('/capabilities')).json()).toEqual({ visualContext: true });
+    const invalid = { ...visualContext, frames: [{ timeSec: 300, imageDataUrl: 'https://example.com/frame.jpg' }] };
+    expect((await post(local, '/jobs', { url: watchUrl, visualContext: invalid })).status).toBe(400);
+  });
+
+  it('reports the frame evidence for a local job and never writes image data to its checkpoint', async () => {
+    const frame = { timeSec: 300, imageDataUrl: jpeg };
+    const analyze = vi.fn<CourseAnalyzer>().mockResolvedValue(outline('Read a diagram', [0, 300]));
+    const fetchImpl: typeof fetch = async (input) => String(input) === timedtextUrl
+      ? new Response('<text start="0" dur="8">Start the demonstration.</text>') : watchResponse('Diagrams', 600);
+    const app = createCourseRouter({ directory, fetchImpl, allowLocalCaptions: true, allowLocalVisualContext: true, analyze });
+    const response = await post(app, '/jobs', { url: watchUrl, visualContext: { durationSec: 600, frames: [frame] } });
+    expect(response.status).toBe(202);
+    const { id } = await response.json() as CourseImportJob;
+    const job = await waitForJob(app, id);
+    expect(job.outline?.visualEvidence).toEqual({ supplied: 1, used: 1 });
+    expect(analyze.mock.calls[0]?.[2]).toEqual([frame]);
+    expect(await readFile(join(directory, `${id}.json`), 'utf8')).not.toContain(jpeg);
+  });
+
+  it('keeps baseline analysis when the supplied video length does not match the source', async () => {
+    const fetchImpl: typeof fetch = async (input) => String(input) === timedtextUrl
+      ? new Response('<text start="0" dur="8">Start the demonstration.</text>') : watchResponse('Diagrams', 600);
+    const analyze = vi.fn<CourseAnalyzer>().mockResolvedValue(outline('Read a diagram', [0]));
+    const app = createCourseRouter({ directory, fetchImpl, allowLocalCaptions: true, allowLocalVisualContext: true, analyze });
+    const response = await post(app, '/jobs', { url: watchUrl, visualContext: {
+      durationSec: 900, frames: [{ timeSec: 300, imageDataUrl: jpeg }]
+    } });
+    const { id } = await response.json() as CourseImportJob;
+    const job = await waitForJob(app, id);
+    expect(job.outline?.visualEvidence).toEqual({ supplied: 1, used: 0 });
+    expect(analyze.mock.calls[0]?.[2]).toBeUndefined();
+    expect(job.message).toMatch(/duration/i);
+  });
 
   it('paginates playlists, batches metadata, and reports videos that cannot be studied', async () => {
     const entries = Array.from({ length: 51 }, (_, index) => ({

@@ -1,12 +1,13 @@
-import { useEffect, useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, FIELD, FIELD_LABEL, PANEL } from '@focusreels/ui';
-import type { CourseImportJob, CourseOutline, CoursePace } from '@focusreels/core';
+import { parseYouTubeUrl, type CourseImportJob, type CourseOutline, type CoursePace, type CourseVisualInput } from '@focusreels/core';
 import { CourseApiError, type CourseApi, type ImportScope } from './api.js';
 import {
   canRetryUnavailableVideos, courseImportStage, courseImportStatus, courseImportTitle, hasPlayableLessons
 } from './import-lifecycle.js';
 import { CourseOutlineList } from './outline.js';
 import { videoMinutes } from './format.js';
+import { collectCourseFrames } from './visual-frames.js';
 
 function messageOf(error: unknown) {
   return error instanceof Error ? error.message : 'Try again.';
@@ -60,38 +61,131 @@ export function useImportJobs(api: CourseApi, pendingIds: string[]) {
   return { jobs, rememberJob, unreachable: unreachable && pendingIds.length > 0 };
 }
 
+type FrameSelection = { status: 'preparing' } | { status: 'ready'; context: CourseVisualInput } | { status: 'error' };
+
 export function CourseLinkForm({
-  onStart, busy
+  onStart, busy, visualContextAvailable = false
 }: {
-  onStart: (url: string, scope?: ImportScope) => void;
+  onStart: (url: string, scope?: ImportScope, visualContext?: CourseVisualInput) => void | Promise<void>;
   busy: boolean;
+  visualContextAvailable?: boolean;
 }) {
   const id = useId();
   const [url, setUrl] = useState('');
+  const [frameSelection, setFrameSelection] = useState<FrameSelection | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const frameTask = useRef<AbortController | null>(null);
+  const videoId = visualContextAvailable ? parseYouTubeUrl(url)?.videoId : undefined;
+  const canChooseFrames = Boolean(videoId);
+  const selection = canChooseFrames ? frameSelection : null;
+  const preparing = selection?.status === 'preparing';
+
+  useEffect(() => {
+    if (!visualContextAvailable) setFrameSelection(null);
+    return () => frameTask.current?.abort();
+  }, [visualContextAvailable]);
+
   let showPlaylistChoice = false;
   try {
-    const params = new URL(url).searchParams;
-    showPlaylistChoice = params.has('list') && (params.has('v') || new URL(url).hostname === 'youtu.be');
+    const link = new URL(url);
+    showPlaylistChoice = link.searchParams.has('list') && (link.searchParams.has('v') || link.hostname === 'youtu.be');
   } catch {
     // The input is still being edited.
   }
+
+  function clearFrames() {
+    frameTask.current?.abort();
+    frameTask.current = null;
+    if (fileInput.current) fileInput.current.value = '';
+    setFrameSelection(null);
+  }
+
+  async function prepareFrames(file: File) {
+    frameTask.current?.abort();
+    const controller = new AbortController();
+    frameTask.current = controller;
+    setFrameSelection({ status: 'preparing' });
+    try {
+      const context = await collectCourseFrames(file, controller.signal);
+      if (!controller.signal.aborted) setFrameSelection({ status: 'ready', context });
+    } catch {
+      if (!controller.signal.aborted) setFrameSelection({ status: 'error' });
+    } finally {
+      if (frameTask.current === controller) frameTask.current = null;
+    }
+  }
+
+  function submit(scope?: ImportScope) {
+    const source = url.trim();
+    if (!source || busy) return;
+    if (scope === 'playlist') {
+      clearFrames();
+      void onStart(source, scope);
+    } else if (selection?.status === 'ready') {
+      void onStart(source, 'video', selection.context);
+    } else if (!preparing) {
+      if (selection?.status === 'error') clearFrames();
+      void onStart(source);
+    }
+  }
+
+  let submitLabel = showPlaylistChoice ? 'Build from video' : 'Build course';
+  if (selection?.status === 'error') submitLabel = 'Build without frames';
+  if (preparing) submitLabel = 'Preparing frames…';
+  if (busy) submitLabel = 'Starting…';
+
   return (
     <form className="space-y-2" onSubmit={(event) => {
       event.preventDefault();
-      onStart(url.trim());
+      submit();
     }}>
       <label htmlFor={id} className={FIELD_LABEL}>YouTube video or playlist link</label>
       <div className="flex flex-col gap-2 sm:flex-row">
-        <input id={id} name="url" type="url" autoComplete="url" value={url} onChange={(event) => setUrl(event.currentTarget.value)}
+        <input id={id} name="url" type="url" autoComplete="url" value={url} onChange={(event) => {
+          const nextUrl = event.currentTarget.value;
+          if (canChooseFrames && parseYouTubeUrl(nextUrl)?.videoId !== videoId) clearFrames();
+          setUrl(nextUrl);
+        }}
           placeholder="https://www.youtube.com/…" className={FIELD + ' min-h-11 min-w-0'} required />
-        <button className={BTN_PRIMARY + ' min-h-11 shrink-0'} disabled={!url.trim() || busy}>
-          {busy ? 'Starting…' : showPlaylistChoice ? 'Build from video' : 'Build course'}
+        <button type="submit" className={BTN_PRIMARY + ' min-h-11 shrink-0'} disabled={!url.trim() || busy || preparing}>
+          {submitLabel}
         </button>
       </div>
       {showPlaylistChoice ? (
-        <button type="button" className={BTN_GHOST + ' min-h-11'} disabled={busy} onClick={() => onStart(url.trim(), 'playlist')}>
-          Use full playlist
+        <button type="button" className={BTN_GHOST + ' min-h-11'} disabled={busy} onClick={() => submit('playlist')}>
+          {selection ? 'Use full playlist without frames' : 'Use full playlist'}
         </button>
+      ) : null}
+      {canChooseFrames ? (
+        <details className="border-t border-line">
+          <summary className="min-h-11 cursor-pointer rounded-lg py-3 text-sm text-fg-2 hover:text-fg">Add video frames (optional)</summary>
+          <div className="space-y-2 pb-2">
+            <p id={id + '-file-help'} className="max-w-prose text-sm text-fg-3">
+              Choose a file of the linked video with the same start and end. The file stays in your browser. FocusReels sends sampled frames and timestamps for ChatGPT analysis.
+            </p>
+            <label htmlFor={id + '-video-file'} className={FIELD_LABEL}>Video file</label>
+            <input id={id + '-video-file'} ref={fileInput} type="file" accept="video/*,.mp4,.mov,.m4v,.webm"
+              aria-describedby={id + '-file-help'} disabled={busy} className={FIELD.replace(' px-3', '') +
+                ' min-h-11 file:mr-3 file:h-full file:cursor-pointer file:border-0 file:bg-raised file:px-3 file:font-medium file:text-fg disabled:opacity-50'}
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                if (file) void prepareFrames(file);
+              }} />
+            <p role="status" className={preparing ? 'sr-only' : 'text-sm text-fg-3 empty:hidden'}>
+              {preparing ? 'Preparing frames…' : null}
+              {selection?.status === 'ready' ? `${selection.context.frames.length} ${selection.context.frames.length === 1 ? 'frame' : 'frames'} ready` : null}
+            </p>
+            {selection?.status === 'error' ? (
+              <p role="alert" className="text-sm text-tone-alert">Could not read frames from this file. Choose a different video file or build without frames.</p>
+            ) : null}
+            {selection ? (
+              <button type="button" className={BTN_GHOST + ' min-h-11'} disabled={busy} onClick={() => {
+                clearFrames();
+                fileInput.current?.focus();
+              }}>{preparing ? 'Cancel frame preparation' : 'Remove video file'}</button>
+            ) : null}
+          </div>
+        </details>
       ) : null}
     </form>
   );

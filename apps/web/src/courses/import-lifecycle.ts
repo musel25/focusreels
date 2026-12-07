@@ -57,6 +57,7 @@ function sameVideo(a: VideoMetadata, b: VideoMetadata): boolean {
 
 function sameOutline(a: CourseOutline, b: CourseOutline): boolean {
   return a === b || (a.title === b.title && a.basic === b.basic && a.duplicateCount === b.duplicateCount &&
+    a.visualEvidence?.supplied === b.visualEvidence?.supplied && a.visualEvidence?.used === b.visualEvidence?.used &&
     sameItems(a.videos, b.videos, sameVideo) &&
     sameItems(a.unavailable, b.unavailable, (left, right) => left.videoId === right.videoId &&
       left.title === right.title && left.reason === right.reason && left.url === right.url) &&

@@ -1,4 +1,4 @@
-import type { CourseImportJob } from '@focusreels/core';
+import type { CourseImportJob, CourseVisualInput } from '@focusreels/core';
 
 export type ImportScope = 'video' | 'playlist';
 
@@ -33,7 +33,9 @@ export function createCourseApi(fetchImpl: typeof fetch = fetch) {
   }
 
   return {
-    start: (url: string, scope?: ImportScope) => post<CourseImportJob>(JOB_PATH, { url, scope }),
+    start: (url: string, scope?: ImportScope, visualContext?: CourseVisualInput) =>
+      post<CourseImportJob>(JOB_PATH, { url, scope, visualContext }),
+    capabilities: (signal?: AbortSignal) => request<{ visualContext: boolean }>('/api/courses/capabilities', { signal }),
     get: (id: string, signal?: AbortSignal) => request<CourseImportJob>(
       JOB_PATH + '/' + encodeURIComponent(id), { signal }
     ),

@@ -3,16 +3,19 @@ import { join } from 'node:path';
 
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import type { CourseVisualInput } from '@focusreels/core';
 
 import { createJobStore, newJob, publicJob, queueJob, runImport, type CourseJobRecord } from './jobs';
 import { parseCaptionFile, type CourseAnalyzer } from './outline';
 import { createSourceReader, parseCourseSource } from './sources';
+import { MAX_VISUAL_IMPORT_BODY_BYTES, parseCourseVisualInput } from './visual-context';
 
 export interface CourseRouterOptions {
   fetchImpl?: typeof fetch;
   directory?: string;
   youtubeApiKey?: string;
   allowLocalCaptions?: boolean;
+  allowLocalVisualContext?: boolean;
   analyze?: CourseAnalyzer;
 }
 
@@ -29,6 +32,8 @@ export function createCourseRouter(options: CourseRouterOptions = {}) {
   const store = createJobStore(options.directory ?? join(homedir(), '.focusreels', 'course-jobs'));
   const app = new Hono();
   const pending = new Set<string>();
+  const visualInputs = new Map<string, CourseVisualInput>();
+  const visualContextEnabled = Boolean(options.allowLocalVisualContext && options.analyze);
   let running: string | undefined;
   let creating = 0;
 
@@ -40,13 +45,14 @@ export function createCourseRouter(options: CourseRouterOptions = {}) {
       try {
         await store.withClaim(id, async record => {
           if (isPending(record.job.status)) {
-            await runImport(record, reader, options.analyze, () => store.save(record));
+            await runImport(record, reader, options.analyze, () => store.save(record), visualInputs.get(id));
           }
         });
       } catch {
         // A failed disk operation leaves the previous atomic checkpoint available for the next poll.
         console.error('Could not save a course import checkpoint.');
       } finally {
+        visualInputs.delete(id);
         running = undefined;
       }
     }
@@ -72,11 +78,20 @@ export function createCourseRouter(options: CourseRouterOptions = {}) {
 
   app.onError(() => appResponse('Course import storage could not be accessed.', 500));
 
-  app.post('/jobs', limitBody(4096), async context => {
-    const body = await context.req.json<{ url?: unknown; scope?: unknown }>().catch(() => null);
+  app.get('/capabilities', context => context.json({ visualContext: visualContextEnabled }));
+
+  app.post('/jobs', limitBody(visualContextEnabled ? MAX_VISUAL_IMPORT_BODY_BYTES : 4096), async context => {
+    const body = await context.req.json<{ url?: unknown; scope?: unknown; visualContext?: unknown }>().catch(() => null);
     if (typeof body?.url !== 'string' ||
         (body.scope !== undefined && body.scope !== 'video' && body.scope !== 'playlist')) {
       return context.json({ error: 'Enter a valid YouTube link and import scope.' }, 400);
+    }
+
+    let visualContext: CourseVisualInput | undefined;
+    if (body.visualContext !== undefined) {
+      if (!visualContextEnabled) return context.json({ error: 'Video frames are available in the local ChatGPT setup.' }, 403);
+      visualContext = parseCourseVisualInput(body.visualContext);
+      if (!visualContext) return context.json({ error: 'The video frames are invalid or too large.' }, 400);
     }
 
     let source;
@@ -85,16 +100,19 @@ export function createCourseRouter(options: CourseRouterOptions = {}) {
     } catch (error) {
       return context.json({ error: error instanceof Error ? error.message : 'Invalid YouTube link.' }, 400);
     }
-    if ('playlistId' in source && !options.youtubeApiKey) {
-      return context.json({ error: 'Configure a YouTube Data API key to import playlists.' }, 400);
+    if ('playlistId' in source) {
+      if (visualContext) return context.json({ error: 'Use frames from the linked video in a single-video import.' }, 400);
+      if (!options.youtubeApiKey) return context.json({ error: 'Configure a YouTube Data API key to import playlists.' }, 400);
     }
     if (pending.size + creating >= MAX_PENDING) {
       return context.json({ error: 'Too many course imports are queued. Try again shortly.' }, 429);
     }
     const record = newJob(source);
+    if (visualContext) record.visualFramesSupplied = visualContext.frames.length;
     creating += 1;
     try {
       await store.save(record);
+      if (visualContext) visualInputs.set(record.job.id, visualContext);
       schedule(record.job.id, true);
       return context.json(publicJob(record), 202);
     } finally {

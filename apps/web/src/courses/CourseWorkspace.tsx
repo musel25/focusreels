@@ -19,6 +19,7 @@ import {
   type CoursePace,
   type CourseRecord,
   type CourseState,
+  type CourseVisualInput,
   type PlayerAdapter,
   type TimeRange
 } from '@focusreels/core';
@@ -101,6 +102,7 @@ export function CourseWorkspace({
   const [showAdd, setShowAdd] = useState(false);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState('');
+  const [visualContextAvailable, setVisualContextAvailable] = useState(false);
   const [editingPace, setEditingPace] = useState(false);
   const [catchUp, setCatchUp] = useState<{ courseId: string; dailyMinutes: number } | null>(null);
   const [session, setSession] = useState<Session | null>(null);
@@ -115,6 +117,16 @@ export function CourseWorkspace({
   useEffect(() => {
     if (section === 'library') setSession(null);
   }, [section]);
+  useEffect(() => {
+    if (!['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)) return;
+    const controller = new AbortController();
+    void api.capabilities(controller.signal).then((capabilities) => {
+      if (!controller.signal.aborted) setVisualContextAvailable(capabilities.visualContext === true);
+    }).catch(() => {
+      if (!controller.signal.aborted) setVisualContextAvailable(false);
+    });
+    return () => controller.abort();
+  }, [api]);
 
   function changeCourses(update: (courseState: CourseState) => CourseState) {
     onChange((current) => {
@@ -174,12 +186,12 @@ export function CourseWorkspace({
     setCatchUp({ courseId: course.id, dailyMinutes: Math.max(1, Math.ceil(course.day.targetSec / 60)) });
   }, [course, state, today]);
 
-  async function startImport(url: string, scope?: ImportScope) {
+  async function startImport(url: string, scope?: ImportScope, visualContext?: CourseVisualInput) {
     if (starting || !url) return;
     setStarting(true);
     setError('');
     try {
-      const job = await api.start(url, scope);
+      const job = await api.start(url, scope, visualContext);
       rememberJob(job);
       changeCourses((previous) => reconcileCourseImports({
         ...previous, pendingJobIds: [...new Set([...previous.pendingJobIds, job.id])]
@@ -337,7 +349,7 @@ export function CourseWorkspace({
                 <h3 className="text-xl font-semibold tracking-tight">Create a course</h3>
                 {!firstCourse ? <button type="button" className={BTN_GHOST} onClick={() => setShowAdd(false)}>Close</button> : null}
               </div>
-              <CourseLinkForm onStart={(url, scope) => void startImport(url, scope)} busy={starting} />
+              <CourseLinkForm onStart={startImport} busy={starting} visualContextAvailable={visualContextAvailable} />
               {error ? <p className="text-sm text-tone-alert" role="alert">{error}</p> : null}
               {firstCourse ? (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-3">
@@ -542,6 +554,13 @@ export function CourseWorkspace({
           {' · '}{videoMinutes(progress.remainingSec)} left at 1×
         </p>
         <CourseMeter label="Course progress" max={progress.totalSec} value={progress.totalSec - progress.remainingSec} />
+        {course.outline.visualEvidence ? (
+          <p className="mt-2 text-sm text-fg-3">
+            {course.outline.visualEvidence.used > 0
+              ? `Outline analyzed with ${course.outline.visualEvidence.used} timestamped video frames.`
+              : 'Outline built from available captions and chapters.'}
+          </p>
+        ) : null}
       </header>
       <div className="grid items-start gap-5 md:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
         <div className="min-w-0 space-y-4">

@@ -118,6 +118,19 @@ export interface CourseUnavailable {
   url?: string;
 }
 
+export const MAX_COURSE_FRAMES = 32;
+export const MAX_COURSE_FRAME_DATA_URL_LENGTH = 64_000;
+
+export interface CourseFrame {
+  timeSec: number;
+  imageDataUrl: string;
+}
+
+export interface CourseVisualInput {
+  durationSec: number;
+  frames: CourseFrame[];
+}
+
 export interface CourseOutline {
   title: string;
   videos: VideoMetadata[];
@@ -125,6 +138,7 @@ export interface CourseOutline {
   unavailable: CourseUnavailable[];
   duplicateCount: number;
   basic: boolean;
+  visualEvidence?: { supplied: number; used: number };
 }
 
 export interface CourseImportJob {

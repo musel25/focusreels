@@ -43,6 +43,7 @@ app.route('/api/courses', createCourseRouter({
   directory: join(stateDirectory, 'course-jobs'),
   youtubeApiKey: process.env.YOUTUBE_DATA_API_KEY,
   allowLocalCaptions: local,
+  allowLocalVisualContext: Boolean(chatGpt),
   analyze
 }));
 

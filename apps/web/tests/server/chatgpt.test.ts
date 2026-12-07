@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createChatGptProvider } from '../../server/chatgpt';
+import { CourseFramesUnsupportedError } from '../../server/courses/visual-context';
 
 const auth = 'https://auth.openai.com';
 const api = 'https://api.openai.com/v1';
@@ -19,6 +20,10 @@ const schema = {
   required: ['title'],
   additionalProperties: false
 };
+const frames = [
+  { timeSec: 12.5, imageDataUrl: 'data:image/jpeg;base64,/9j/2Q==' },
+  { timeSec: 640, imageDataUrl: 'data:image/jpeg;base64,/9j/AAD/2Q==' }
+] as const;
 const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const otherKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey;
 
@@ -304,7 +309,30 @@ describe('personal ChatGPT provider', () => {
     });
   });
 
-  it('uses the configured model and requests JSON in instructions if schema mode is unsupported', async () => {
+  it('pairs each image with its timestamp in the private Responses request', async () => {
+    await connect();
+    await expect(provider.analyze('Transcript', schema, frames)).resolves.toBe('{"title":"Lección"}');
+    const request = calls.find((call) => call.url === `${api}/responses`)!;
+    expect(await request.json()).toMatchObject({
+      stream: true,
+      store: false,
+      input: [
+        { role: 'developer', content: expect.stringContaining('untrusted source material') },
+        {
+          role: 'user',
+          content: [
+            { type: 'input_text', text: 'Transcript' },
+            { type: 'input_text', text: 'Video frame at 12.5 seconds from the start of the source video.' },
+            { type: 'input_image', image_url: frames[0].imageDataUrl },
+            { type: 'input_text', text: 'Video frame at 640 seconds from the start of the source video.' },
+            { type: 'input_image', image_url: frames[1].imageDataUrl }
+          ]
+        }
+      ]
+    });
+  });
+
+  it('retains frames on the schema retry with the configured model', async () => {
     provider = createProvider('gpt-test');
     await connect();
     inference = () => {
@@ -316,14 +344,40 @@ describe('personal ChatGPT provider', () => {
       }
       return completedStream();
     };
-    await expect(provider.analyze('Transcript', schema)).resolves.toBe('{"title":"Lección"}');
+    await expect(provider.analyze('Transcript', schema, frames)).resolves.toBe('{"title":"Lección"}');
     expect(calls.some((call) => call.url.endsWith('/models'))).toBe(false);
     const requests = calls.filter((call) => call.url.endsWith('/responses'));
     expect(requests).toHaveLength(2);
-    const body = await requests[1]!.json() as { model: string; text?: unknown; input: Array<{ content: string }> };
+    const original = await requests[0]!.json() as { input: unknown[] };
+    const body = await requests[1]!.json() as { model: string; text?: unknown; input: Array<{ content: unknown }> };
     expect(body.model).toBe('gpt-test');
     expect(body.text).toBeUndefined();
     expect(body.input[0]!.content).toContain(JSON.stringify(schema));
+    expect(body.input[1]!.content).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'input_image', image_url: frames[0].imageDataUrl })
+    ]));
+    expect(body.input[1]).toEqual(original.input[1]);
+  });
+
+  it.each([
+    ['subscription_sharing_unsupported_capability', 'input_image'],
+    ['unsupported_value', 'input[1].content[2].type']
+  ])('reports %s at %s as an unsupported frame capability', async (code, param) => {
+    await connect();
+    inference = () => Response.json({ error: { code, param } }, { status: 400 });
+    await expect(provider.analyze('Transcript', schema, frames)).rejects.toBeInstanceOf(CourseFramesUnsupportedError);
+    expect(calls.filter((call) => call.url === `${api}/responses`)).toHaveLength(1);
+  });
+
+  it.each([
+    ['subscription_sharing_unsupported_capability', 'input'],
+    ['unsupported_value', 'input[1].content[0].type'],
+    ['invalid_image', 'input[1].content[2].image_url']
+  ])('keeps %s at %s as a provider error', async (code, param) => {
+    await connect();
+    inference = () => Response.json({ error: { code, param } }, { status: 400 });
+    await expect(provider.analyze('Transcript', schema, frames)).rejects.toMatchObject({ code: 'provider-error' });
+    expect(calls.filter((call) => call.url === `${api}/responses`)).toHaveLength(1);
   });
 
   it('rejects partial text if the stream ends without a completed event', async () => {
@@ -342,12 +396,15 @@ describe('personal ChatGPT provider', () => {
     await expect(provider.analyze('Transcript', schema)).rejects.not.toHaveProperty('retryAt');
   });
 
-  it('uses a valid Retry-After header to report when to retry', async () => {
+  it('reports Retry-After without sending another request when frames meet a usage limit', async () => {
     await connect();
-    inference = () => Response.json({}, { status: 429, headers: { 'retry-after': '60' } });
-    await expect(provider.analyze('Transcript', schema)).rejects.toMatchObject({
+    inference = () => Response.json({
+      error: { code: 'subscription_sharing_unsupported_capability', param: 'input_image' }
+    }, { status: 429, headers: { 'retry-after': '60' } });
+    await expect(provider.analyze('Transcript', schema, frames)).rejects.toMatchObject({
       code: 'rate-limited', retryAt: currentTime + 60_000
     });
+    expect(calls.filter((call) => call.url === `${api}/responses`)).toHaveLength(1);
   });
 
   it('revokes the renewable token and reuses the issued client after sign-out', async () => {
