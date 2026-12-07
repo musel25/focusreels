@@ -1,4 +1,6 @@
 import type { AIProviderConfig } from '@focusreels/core';
+import type { YouTubeClip } from './courses/outline';
+import { sourceVideoUrl } from './courses/sources';
 
 export class AIConfigError extends Error {
   constructor(message: string) {
@@ -19,6 +21,7 @@ export interface CallAIOptions {
   responseSchema?: Record<string, unknown>;
   /** Override request timeout in milliseconds. */
   timeoutMs?: number;
+  youtubeClip?: YouTubeClip;
 }
 
 const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
@@ -248,13 +251,27 @@ async function callGemini(
     generationConfig.responseJsonSchema = options.responseSchema;
   }
 
+  const inputParts: Record<string, unknown>[] = [];
+  if (options.youtubeClip) {
+    const { videoId, startSec, endSec } = options.youtubeClip;
+    if (!/^[A-Za-z0-9_-]{11}$/.test(videoId) || !Number.isFinite(startSec) || !Number.isFinite(endSec) ||
+        startSec < 0 || endSec <= startSec || endSec - startSec > 1200) {
+      throw new AIConfigError('Use a valid YouTube video and a clip of up to 20 minutes.');
+    }
+    inputParts.push({
+      fileData: { fileUri: sourceVideoUrl(videoId), mimeType: 'video/*' },
+      videoMetadata: { startOffset: `${startSec}s`, endOffset: `${endSec}s` }
+    });
+  }
+  inputParts.push({ text: prompt });
+
   const data = await postJson(
     fetchImpl,
     'Gemini',
     url,
     { 'x-goog-api-key': config.apiKey ?? '' },
     {
-      contents: [{ parts: [{ text: prompt }] }],
+      contents: [{ parts: inputParts }],
       generationConfig
     },
     options.timeoutMs ?? AI_TIMEOUT_MS

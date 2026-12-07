@@ -6,7 +6,7 @@ import { bodyLimit } from 'hono/body-limit';
 import type { CourseVisualInput } from '@focusreels/core';
 
 import { createJobStore, newJob, publicJob, queueJob, runImport, type CourseJobRecord } from './jobs';
-import { parseCaptionFile, type CourseAnalyzer } from './outline';
+import { parseCaptionFile, type CourseAnalyzer, type CourseVideoAnalyzer } from './outline';
 import { createSourceReader, parseCourseSource } from './sources';
 import { MAX_VISUAL_IMPORT_BODY_BYTES, parseCourseVisualInput } from './visual-context';
 
@@ -17,6 +17,7 @@ export interface CourseRouterOptions {
   allowLocalCaptions?: boolean;
   allowLocalVisualContext?: boolean;
   analyze?: CourseAnalyzer;
+  analyzeVideo?: CourseVideoAnalyzer;
 }
 
 const MAX_PENDING = 20;
@@ -45,7 +46,8 @@ export function createCourseRouter(options: CourseRouterOptions = {}) {
       try {
         await store.withClaim(id, async record => {
           if (isPending(record.job.status)) {
-            await runImport(record, reader, options.analyze, () => store.save(record), visualInputs.get(id));
+            await runImport(record, reader, options.analyze, () => store.save(record), visualInputs.get(id),
+              options.analyzeVideo);
           }
         });
       } catch {
@@ -168,6 +170,7 @@ export function createCourseRouter(options: CourseRouterOptions = {}) {
         return context.json({ error: 'Use an SRT or WebVTT file with timestamps inside this video.' }, 400);
       }
       entry.cues = cues;
+      entry.captionsUploaded = true;
       entry.windows = [];
       queueJob(record, false);
       await store.save(record);

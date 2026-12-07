@@ -30,8 +30,18 @@ if (provider === 'gemini' || provider === 'ollama' || provider === 'openai-compa
   const config = { provider, model } as const;
   analyze = (prompt, responseSchema) => callAIProvider(prompt, config, fetch, { responseSchema });
 }
-if (chatGpt) {
-  app.route('/api/course-ai', chatGpt.router);
+const videoConfig = {
+  provider: 'gemini',
+  model: process.env.FOCUSREELS_COURSE_VIDEO_MODEL ?? (provider === 'gemini' ? model : undefined) ?? 'gemini-3.8-flash'
+} as const;
+const analyzeVideo: CourseRouterOptions['analyzeVideo'] =
+  local && process.env.FOCUSREELS_COURSE_GEMINI_VIDEO === '1' && process.env.GEMINI_API_KEY?.trim()
+    ? (prompt, responseSchema, youtubeClip) =>
+      callAIProvider(prompt, videoConfig, fetch, { responseSchema, youtubeClip })
+    : undefined;
+
+if (chatGpt) app.route('/api/course-ai', chatGpt.router);
+if (chatGpt || analyzeVideo) {
   app.use('/api/courses/*', async (context, next) => {
     if (!isLocalChatGptRequest(context.req.raw, frontendOrigin)) {
       return context.json({ error: 'Personal course imports are available on this computer.' }, 403);
@@ -44,7 +54,8 @@ app.route('/api/courses', createCourseRouter({
   youtubeApiKey: process.env.YOUTUBE_DATA_API_KEY,
   allowLocalCaptions: local,
   allowLocalVisualContext: Boolean(chatGpt),
-  analyze
+  analyze,
+  analyzeVideo
 }));
 
 const server = serve({ fetch: app.fetch, port, hostname }, (info) => {

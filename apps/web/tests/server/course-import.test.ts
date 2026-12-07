@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import type { CourseImportJob } from '@focusreels/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { callAIProvider } from '../../server/ai-proxy';
 import { createCourseRouter } from '../../server/courses';
 import { analyzeWindow, planWindows, type CourseAnalyzer } from '../../server/courses/outline';
 import { CourseFramesUnsupportedError } from '../../server/courses/visual-context';
@@ -69,6 +70,54 @@ describe('course lesson anchors', () => {
     expect(analyze.mock.calls[1]?.[2]).toBeUndefined();
     expect(result.visualFramesUsed).toBeUndefined();
     expect(result.lessons.map(({ startSec }) => startSec)).toEqual([0, 310]);
+  });
+
+  it('uses source times from a linked clip with no captions', async () => {
+    const window = { startSec: 300, endSec: 900 };
+    const analyzeVideo = vi.fn().mockResolvedValue(outline('Read the diagram', [300, 531]));
+    const result = await analyzeWindow(metadata, window, [], undefined, [], analyzeVideo);
+
+    expect(analyzeVideo).toHaveBeenCalledWith(
+      expect.stringContaining('absolute seconds from the start of the video'),
+      expect.any(Object),
+      { videoId: firstId, ...window }
+    );
+    expect(result).toMatchObject({ basic: false, youtubeVideoUsed: true });
+    expect(result.lessons.map(({ startSec, endSec }) => [startSec, endSec])).toEqual([[300, 531], [531, 900]]);
+  });
+
+  it('falls back to captions when a linked clip returns relative times', async () => {
+    const analyze = vi.fn<CourseAnalyzer>().mockResolvedValue(outline('Read the captions', [300, 610]));
+    const analyzeVideo = vi.fn().mockResolvedValue(outline('Wrong timeline', [0, 200]));
+    const cues = [{ startSec: 610, durationSec: 5, text: 'Now join the tables.' }];
+    const result = await analyzeWindow(metadata, { startSec: 300, endSec: 900 }, cues, analyze, [], analyzeVideo);
+
+    expect(result.youtubeVideoUsed).toBeUndefined();
+    expect(result.title).toBe('Read the captions');
+    expect(result.lessons.map(({ startSec }) => startSec)).toEqual([300, 610]);
+  });
+
+  it('sends Gemini a bounded public YouTube clip with the same output schema', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+      candidates: [{ content: { parts: [{ text: '{"moduleTitle":"Read a diagram"}' }] } }]
+    }));
+    const responseSchema = { type: 'object' };
+    const response = await callAIProvider('Plan a course', { provider: 'gemini', apiKey: 'test-key' }, fetchImpl, {
+      responseSchema,
+      youtubeClip: { videoId: firstId, startSec: 10.5, endSec: 950 }
+    });
+
+    expect(response).toBe('{"moduleTitle":"Read a diagram"}');
+    const [url, request] = fetchImpl.mock.calls[0]!;
+    expect(String(url)).toMatch(/^https:\/\/generativelanguage\.googleapis\.com\//);
+    expect(request?.headers).toHaveProperty('x-goog-api-key', 'test-key');
+    expect(JSON.parse(String(request?.body))).toMatchObject({
+      contents: [{ parts: [
+        { fileData: { fileUri: watchUrl, mimeType: 'video/*' }, videoMetadata: { startOffset: '10.5s', endOffset: '950s' } },
+        { text: 'Plan a course' }
+      ] }],
+      generationConfig: { responseJsonSchema: responseSchema }
+    });
   });
 });
 
@@ -143,6 +192,36 @@ describe('course import jobs', () => {
     directory = await mkdtemp(join(tmpdir(), 'focusreels-courses-'));
   });
   afterEach(() => rm(directory, { recursive: true, force: true }));
+
+  it('uses the linked video with a link-only import and uses captions after a caption upload', async () => {
+    const analyzeVideo = vi.fn().mockResolvedValue(outline('Video lesson plan', [0, 333]));
+    const analyze = vi.fn<CourseAnalyzer>().mockResolvedValue(outline('Caption lesson plan', [0, 310]));
+    const fetchImpl: typeof fetch = async (input) => String(input) === timedtextUrl
+      ? new Response('') : watchResponse('Diagrams', 600);
+    const app = createCourseRouter({ directory, fetchImpl, allowLocalCaptions: true, analyze, analyzeVideo });
+    const id = await start(app, `https://youtu.be/${firstId}?t=30`);
+    const job = await waitForJob(app, id);
+    expect(job.outline?.modules[0]?.title).toBe('Video lesson plan');
+    expect(analyzeVideo).toHaveBeenCalledOnce();
+    expect(analyze).not.toHaveBeenCalled();
+
+    const text = 'WEBVTT\n\n00:05:10.000 --> 00:05:15.000\nDraw the shape.';
+    expect((await post(app, `/jobs/${id}/captions`, { videoId: firstId, text })).status).toBe(202);
+    const updated = await waitForJob(app, id, current => current.status === 'ready' &&
+      current.outline?.modules[0]?.title === 'Caption lesson plan');
+    expect(updated.outline?.modules[0]?.lessons[1]?.startSec).toBe(310);
+    expect(analyzeVideo).toHaveBeenCalledOnce();
+  });
+
+  it('uses a basic outline when a linked video is rejected and has no captions', async () => {
+    const analyzeVideo = vi.fn().mockRejectedValue(new Error('Video unavailable to Gemini'));
+    const fetchImpl: typeof fetch = async (input) => String(input) === timedtextUrl
+      ? new Response('') : watchResponse('Diagrams', 600);
+    const app = createCourseRouter({ directory, fetchImpl, allowLocalCaptions: true, analyzeVideo });
+    const job = await waitForJob(app, await start(app));
+    expect(analyzeVideo).toHaveBeenCalledOnce();
+    expect(job).toMatchObject({ status: 'ready', outline: { basic: true } });
+  });
 
   it('keeps frame imports local and rejects non-JPEG URLs', async () => {
     const visualContext = { durationSec: 600, frames: [{ timeSec: 300, imageDataUrl: jpeg }] };
