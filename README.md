@@ -6,7 +6,7 @@ FocusReels turns a YouTube video or playlist into a course with lessons, daily s
 
 - **Library** shows today's study progress for each active course. Select **View plan** on a course card to see its target and schedule. Create folders and move courses by dragging them or by selecting **Move to folder** in **Manage**. Archive courses with their progress saved.
 - **Plan** builds a schedule around a finish date or minutes per day. In minutes-per-day mode, today's target can be shorter so you can stop at the end of a lesson. Finished lessons stay complete when you change pace.
-- **Study** shows progress through today's plan, the current module, and the full course. Use the lesson timeline to seek within the lesson. **Full screen** keeps the outline, progress, and playback controls available.
+- **Study** shows progress through today's plan, the current module, and the full course. Use the lesson timeline to seek within the lesson. Select **Full screen** on the video to fill the screen. Exit full screen to return to the progress and outline.
 - **Classic reels** are available under **More options**. Existing reel progress counts toward courses that use the same video.
 
 ## Workspace Layout

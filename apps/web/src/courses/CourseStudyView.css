@@ -1,30 +1,6 @@
-.course-study {
-  --outline-top: 4.25rem;
-}
-
 .course-study-grid {
   display: grid;
   gap: 1.25rem;
-}
-
-.course-study:fullscreen,
-.course-study[data-expanded='true'] {
-  --outline-top: 1rem;
-  overflow-y: auto;
-  background: var(--color-canvas);
-  color: var(--color-fg);
-}
-
-.course-study[data-expanded='true'] {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-}
-
-.course-study:is(:fullscreen, [data-expanded='true']) .course-study-content {
-  max-width: 110rem;
-  margin-inline: auto;
-  padding: 1rem clamp(1rem, 3vw, 2.5rem);
 }
 
 @media (min-width: 48rem) {
@@ -34,14 +10,11 @@
   }
 
   .course-study-outline {
+    --outline-top: 4.25rem;
     position: sticky;
     top: var(--outline-top);
     max-height: calc(100dvh - var(--outline-top) - 1rem);
     overflow-y: auto;
     scrollbar-width: thin;
-  }
-
-  .course-study:is(:fullscreen, [data-expanded='true']) [data-lesson-video] {
-    max-height: calc(100dvh - 15rem);
   }
 }
