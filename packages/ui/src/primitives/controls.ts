@@ -13,14 +13,14 @@ export const TACTILE_PRESS =
 
 export const BTN_PRIMARY = `inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-accent px-3.5 text-sm font-semibold text-accent-ink hover:bg-accent-hover disabled:pointer-events-none disabled:opacity-50 ${TACTILE_PRESS}`;
 
-export const BTN_SECONDARY = `inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-line-strong bg-transparent px-3.5 text-sm font-medium text-fg-2 hover:bg-raised hover:text-fg disabled:pointer-events-none disabled:opacity-50 ${TACTILE_PRESS}`;
+export const BTN_SECONDARY = `inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-field bg-transparent px-3.5 text-sm font-medium text-fg-2 hover:bg-raised hover:text-fg disabled:pointer-events-none disabled:opacity-50 ${TACTILE_PRESS}`;
 
 export const BTN_GHOST = `inline-flex h-8 items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-fg-3 hover:bg-raised hover:text-fg disabled:pointer-events-none disabled:opacity-50 ${TACTILE_PRESS}`;
 
 export const BTN_DANGER = `inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-tone-alert/40 bg-tone-alert/12 px-3 text-sm font-medium text-tone-alert hover:bg-tone-alert/20 disabled:pointer-events-none disabled:opacity-50 ${TACTILE_PRESS}`;
 
 /** Choice pill for sr-only radio inputs; focus outline sits on the visible label. */
-export const CHOICE_CHIP = `inline-flex h-8 cursor-pointer items-center justify-center rounded-full border border-line-strong px-3 text-sm text-fg-2 hover:bg-raised hover:text-fg has-[:checked]:border-accent/60 has-[:checked]:bg-accent-soft has-[:checked]:text-accent-text has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus ${TACTILE_PRESS}`;
+export const CHOICE_CHIP = `inline-flex h-8 cursor-pointer items-center justify-center rounded-full border border-field px-3 text-sm text-fg-2 hover:bg-raised hover:text-fg has-[:checked]:border-accent/60 has-[:checked]:bg-accent-soft has-[:checked]:text-accent-text has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus ${TACTILE_PRESS}`;
 
 export const FIELD =
   'h-9 w-full rounded-lg border border-field bg-sunken px-3 text-sm tabular-nums text-fg caret-accent-text placeholder:text-fg-3 transition-colors duration-150 aria-invalid:border-tone-alert';

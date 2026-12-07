@@ -151,6 +151,27 @@ export interface FetchVideoOptions {
 
 const DEFAULT_VIDEO_TIMEOUT_MS = 15_000;
 
+/** Rejects when `signal` aborts while awaiting `promise` (covers body streams that ignore fetch abort). */
+function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(new Error('Request aborted.'));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Error('Request aborted.'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      }
+    );
+  });
+}
+
 /**
  * Loads video metadata and captions for a YouTube URL or ID.
  * Throws an Error with a readable message when the request fails, times out, or the reply is malformed.
@@ -175,36 +196,54 @@ export async function fetchVideoFromApi(
   }
   const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
 
-  let response: Response;
   try {
-    response = await fetchImpl(endpoint, {
-      headers: { Accept: 'application/json' },
-      signal: controller.signal
-    });
-  } catch {
-    throw new Error('Could not reach the FocusReels API.');
+    let response: Response;
+    try {
+      response = await raceWithAbort(
+        fetchImpl(endpoint, {
+          headers: { Accept: 'application/json' },
+          signal: controller.signal
+        }),
+        controller.signal
+      );
+    } catch {
+      throw new Error('Could not reach the FocusReels API.');
+    }
+
+    if (!response.ok) {
+      const errorMessage = await raceWithAbort(
+        readErrorMessage(response, `Video lookup failed (HTTP ${response.status}).`),
+        controller.signal
+      ).catch(() => `Video lookup failed (HTTP ${response.status}).`);
+      throw new Error(errorMessage);
+    }
+
+    let body: unknown;
+    try {
+      body = await raceWithAbort(response.json(), controller.signal);
+    } catch {
+      if (controller.signal.aborted) {
+        throw new Error('Could not reach the FocusReels API.');
+      }
+      body = null;
+    }
+
+    const metadata = isRecord(body) ? parseVideoMetadata(body.metadata) : null;
+    if (!isRecord(body) || !metadata) {
+      throw new Error('The API returned an unexpected video response.');
+    }
+
+    return {
+      metadata,
+      cues: parseCues(body.cues),
+      captionsAvailable: body.captionsAvailable === true
+    };
   } finally {
     if (timer !== null) {
       clearTimeout(timer);
     }
     externalSignal?.removeEventListener('abort', abortFromExternal);
   }
-
-  if (!response.ok) {
-    throw new Error(await readErrorMessage(response, `Video lookup failed (HTTP ${response.status}).`));
-  }
-
-  const body: unknown = await response.json().catch(() => null);
-  const metadata = isRecord(body) ? parseVideoMetadata(body.metadata) : null;
-  if (!isRecord(body) || !metadata) {
-    throw new Error('The API returned an unexpected video response.');
-  }
-
-  return {
-    metadata,
-    cues: parseCues(body.cues),
-    captionsAvailable: body.captionsAvailable === true
-  };
 }
 
 /**

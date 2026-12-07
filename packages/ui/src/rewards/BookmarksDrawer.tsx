@@ -125,7 +125,6 @@ export function BookmarksDrawer({
             onKeyDown={(event) => {
               if (event.key === 'Escape' && hasUnsavedNoteDraft) {
                 event.preventDefault();
-                event.currentTarget.blur();
               }
             }}
             rows={2}

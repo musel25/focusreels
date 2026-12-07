@@ -1,6 +1,6 @@
-import type { ComponentProps } from 'react';
+import { useState, type ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom/vitest';
 import {
@@ -442,6 +442,31 @@ describe('TutorialLibrary', () => {
     await user.click(screen.getByRole('button', { name: 'Confirm delete Git Basics' }));
     expect(onDeleteTutorial).toHaveBeenCalledWith('vid-b');
     expect(onSelectTutorial).toHaveBeenCalledTimes(1);
+  });
+
+  it('moves focus to the empty-state heading after deleting the last tutorial', async () => {
+    const user = userEvent.setup();
+
+    function SingleTutorialHarness() {
+      const [items, setItems] = useState([git]);
+      return (
+        <TutorialLibrary
+          tutorials={items}
+          activeVideoId={null}
+          onSelectTutorial={vi.fn()}
+          onDeleteTutorial={(id) => setItems((prev) => prev.filter((item) => item.metadata.videoId !== id))}
+        />
+      );
+    }
+
+    render(<SingleTutorialHarness />);
+    await user.click(screen.getByRole('button', { name: 'Delete Git Basics' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm delete Git Basics' }));
+
+    const emptyHeading = await screen.findByRole('heading', { name: 'No tutorials yet' });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(emptyHeading);
+    });
   });
 });
 

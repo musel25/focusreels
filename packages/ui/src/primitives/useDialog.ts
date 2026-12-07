@@ -27,7 +27,8 @@ export interface UseDialogOptions {
 /**
  * Unified accessible dialog hook:
  * - Tracks nested dialogs in a LIFO stack; only the top dialog traps Tab and closes on Escape.
- * - Moves focus into the dialog on open and restores focus to a connected opener on close.
+ * - Moves focus into the dialog on open and restores focus to a connected opener on close
+ *   (falling back to the first interactive main/header control when the opener unmounted).
  */
 export function useDialog({ isOpen, onClose, dialogRef }: UseDialogOptions): void {
   const tokenRef = useRef<symbol | null>(null);
@@ -68,10 +69,15 @@ export function useDialog({ isOpen, onClose, dialogRef }: UseDialogOptions): voi
           dialogRef.current.focus();
           return;
         }
-        if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) {
+        const active = document.activeElement;
+        const outsideDialog = !(active instanceof Node) || !dialogRef.current.contains(active);
+        if (outsideDialog) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        } else if (event.shiftKey && (active === first || active === dialogRef.current)) {
           event.preventDefault();
           last.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
+        } else if (!event.shiftKey && active === last) {
           event.preventDefault();
           first.focus();
         }

@@ -7,6 +7,7 @@ import type { DailyActivity, ReelSegment, StepBookmark } from '@focusreels/core'
 import { ProgressHud, type ProgressHudProps } from '../../src/hud/index.js';
 import {
   ActivityHeatmap,
+  BookmarksDialog,
   BookmarksDrawer,
   CelebrationModal,
   playChime,
@@ -550,5 +551,89 @@ describe('BookmarksDrawer', () => {
     await user.click(screen.getByRole('button', { name: 'Delete bookmark Intro to hooks' }));
     await user.click(screen.getByRole('button', { name: 'Confirm delete bookmark Intro to hooks' }));
     expect(screen.getByText('Saved steps (0)')).toBeInTheDocument();
+  });
+
+  it('keeps BookmarksDialog open and traps Tab after Escape with an unsaved note draft', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(
+      <div>
+        <button type="button">Outside button</button>
+        <BookmarksDialog
+          isOpen
+          onClose={onClose}
+          bookmarks={[]}
+          activeReel={activeReel}
+          currentTimeSec={65}
+          onAddBookmark={vi.fn()}
+          onJumpToBookmark={vi.fn()}
+          onDeleteBookmark={vi.fn()}
+        />
+      </div>
+    );
+
+    const dialog = screen.getByRole('dialog', { name: 'Saved bookmarks' });
+    const noteBox = within(dialog).getByRole('textbox', { name: 'Note' });
+    await user.type(noteBox, ' extra unsaved thought');
+    await user.keyboard('{Escape}');
+
+    expect(onClose).not.toHaveBeenCalled();
+    expect(dialog).toBeInTheDocument();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    await user.tab();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    await user.tab();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
+  it('closes only the topmost dialog when Escape is pressed with nested dialogs open', async () => {
+    const user = userEvent.setup();
+    const onCloseBookmarks = vi.fn();
+    const onDismissCelebration = vi.fn();
+
+    function NestedHarness() {
+      const [celebrationKind, setCelebrationKind] = useState<'set' | null>('set');
+      return (
+        <>
+          <BookmarksDialog
+            isOpen
+            onClose={onCloseBookmarks}
+            bookmarks={[]}
+            activeReel={activeReel}
+            currentTimeSec={65}
+            onAddBookmark={vi.fn()}
+            onJumpToBookmark={vi.fn()}
+            onDeleteBookmark={vi.fn()}
+          />
+          <CelebrationModal
+            kind={celebrationKind}
+            xpEarned={25}
+            streakDays={3}
+            todayCompletedCount={5}
+            todayTargetCount={5}
+            onStopForToday={vi.fn()}
+            onContinueBonus={vi.fn()}
+            onDismiss={() => {
+              onDismissCelebration();
+              setCelebrationKind(null);
+            }}
+          />
+        </>
+      );
+    }
+
+    render(<NestedHarness />);
+    expect(screen.getByRole('dialog', { name: 'Set complete' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Saved bookmarks' })).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    expect(onDismissCelebration).toHaveBeenCalledTimes(1);
+    expect(onCloseBookmarks).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog', { name: 'Set complete' })).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Saved bookmarks' })).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    expect(onCloseBookmarks).toHaveBeenCalledTimes(1);
   });
 });

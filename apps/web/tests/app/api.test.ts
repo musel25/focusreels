@@ -56,6 +56,26 @@ describe('fetchVideoFromApi', () => {
       'unexpected video response'
     );
   });
+
+  it('aborts and rejects when headers arrive but response.json() stalls past the timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchImpl = vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: () => new Promise<unknown>(() => undefined)
+      }));
+
+      const promise = fetchVideoFromApi('https://youtu.be/dQw4w9WgXcQ', fetchImpl as unknown as typeof fetch, {
+        timeoutMs: 15_000
+      });
+      const assertion = expect(promise).rejects.toThrow('Could not reach the FocusReels API.');
+      await vi.advanceTimersByTimeAsync(15_000);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('analyzeVideoWithApi', () => {

@@ -169,6 +169,7 @@ export function TutorialLibrary({
   if (tutorials.length === 0) {
     return (
       <EmptyState
+        headingRef={headingRef}
         title="No tutorials yet"
         description="Paste a YouTube link above. FocusReels splits the video into short reels so you can study a few at a time."
       />

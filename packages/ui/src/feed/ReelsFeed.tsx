@@ -359,9 +359,10 @@ export function ReelsFeed(props: ReelsFeedProps) {
 
   const canFullscreen =
     typeof document !== 'undefined' &&
-    document.fullscreenEnabled !== false &&
     (document.fullscreenEnabled === true ||
-      (typeof Element !== 'undefined' && typeof Element.prototype.requestFullscreen === 'function'));
+      (document.fullscreenEnabled === undefined &&
+        typeof Element !== 'undefined' &&
+        typeof Element.prototype.requestFullscreen === 'function'));
 
   const toggleFullscreen = useCallback(() => {
     const stage = stageRef.current;
