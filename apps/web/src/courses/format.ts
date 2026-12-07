@@ -1,7 +1,9 @@
 export function clockTime(seconds: number): string {
   const total = Math.floor(Math.max(0, seconds));
-  const minutes = Math.floor(total / 60);
-  return String(minutes) + ':' + String(total % 60).padStart(2, '0');
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total / 60) % 60;
+  return (hours ? hours + ':' + String(minutes).padStart(2, '0') : String(minutes))
+    + ':' + String(total % 60).padStart(2, '0');
 }
 
 export function videoMinutes(seconds: number): string {

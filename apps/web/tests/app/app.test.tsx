@@ -30,10 +30,12 @@ function offlineFetch(): FetchStub {
 interface RenderOptions {
   storage?: StorageAdapter;
   fetchImpl?: FetchStub;
+  courseHome?: boolean;
 }
 
 /** Renders the app with memory storage, the mock player, and a fixed date. */
 function renderApp(options: RenderOptions = {}) {
+  window.history.replaceState(null, '', options.courseHome ? '/' : '/?view=reels');
   const storage = options.storage ?? createMemoryStorageAdapter();
   const fetchImpl = options.fetchImpl ?? offlineFetch();
   const players: MockPlayerAdapter[] = [];
@@ -71,10 +73,12 @@ async function completeReels(user: ReturnType<typeof userEvent.setup>, count: nu
 describe('FocusReels app integration', () => {
   it('starts with course import and loads the demo in one click', async () => {
     const user = userEvent.setup();
-    renderApp();
+    renderApp({ courseHome: true });
 
     expect(await screen.findByRole('heading', { name: 'Create a course' })).toBeInTheDocument();
 
+    await user.click(screen.getByText('More options', { exact: true }));
+    await user.click(screen.getByRole('button', { name: 'Classic reels' }));
     await loadDemo(user);
 
     expect(screen.getByText(DEMO_TITLE)).toBeInTheDocument();

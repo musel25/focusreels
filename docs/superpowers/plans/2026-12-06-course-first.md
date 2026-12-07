@@ -60,3 +60,11 @@ Own the course workspace, the player integration, the app shell, and the backend
 - [ ] Run it and confirm failure.
 - [ ] Add the course workspace and course player. Mount the course jobs and local provider routes. Reuse the app settings and source progress adapters where needed. Expose quiet completion, continue, and retry actions. Document local configuration.
 - [ ] Verify the flow on desktop and at 320 px. Run lint, type checking, tests, build, and browser tests. Review the diff before updating the draft PR.
+
+## Course experience refinement
+
+- Make Library the course home. Make Plan show the selected course's schedule and next lesson. Put the classic reel workspace under a secondary control. Preserve its saved tutorials and shared source progress.
+- Group courses by study status. Make import a clear Library action and show unfinished imports alongside courses. Support search, collections, renaming, and archiving with an undo path.
+- Show a full-source timeline below the player. Label the time and lesson under the pointer or keyboard focus. Keep played spans and the playhead distinct. Open the matching lesson and preserve the current playback state. Credit continuous playback after the seek.
+- Keep lesson, module, today, and course progress visible during study. Draw one completion mark for the largest new milestone. Keep every final state available with reduced motion. Keep focus on the user's control.
+- Verify the empty, importing, in-progress, and finished states. Check desktop and 320 px, pointer and keyboard seeks, switching between playlist sources, course organization after reload, and preservation of legacy tutorials.

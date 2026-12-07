@@ -321,3 +321,4 @@ export function getCoursePlaybackRange(
   const endSec = Math.min(current.timeSec, lesson.endSec);
   return endSec > startSec ? { startSec, endSec } : null;
 }
+export * from './timeline.js';

@@ -323,7 +323,15 @@ function normalizeCourseRecord(raw: unknown, id: string): CourseRecord | null {
   const lessons = new Map(outline.modules.flatMap((module) => module.lessons).map((lesson) => [lesson.id, lesson]));
   const day = normalizeCourseDay(raw.day, lessons);
   const resume = normalizeCourseResume(raw.resume, lessons);
-  return { id, outline, pace, ...(day && { day }), ...(resume && { resume }) };
+  const title = optionalStr(raw.title)?.trim().slice(0, 160);
+  const collection = optionalStr(raw.collection)?.trim().slice(0, 48);
+  const lastStudiedAtIso = optionalStr(raw.lastStudiedAtIso);
+  return {
+    id, outline, pace, ...(day && { day }), ...(resume && { resume }),
+    ...(title && { title }), ...(collection && { collection }),
+    ...(raw.archived === true && { archived: true }),
+    ...(lastStudiedAtIso && Number.isFinite(Date.parse(lastStudiedAtIso)) && { lastStudiedAtIso })
+  };
 }
 
 function normalizeCourseOutline(raw: unknown): CourseOutline | null {

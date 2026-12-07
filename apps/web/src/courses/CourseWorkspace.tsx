@@ -1,16 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, BookOpen, Bookmark, Check, Plus } from 'lucide-react';
+import { ArrowLeft, Bookmark, Check } from 'lucide-react';
 import {
   addDaysIso,
   courseCoverage,
   createCourseDay,
   emptyCourseState,
+  findCourseLessonAt,
   getCourseBookmarks,
   getCourseDayProgress,
   getCourseDayResume,
   getCoursePlanForecast,
   getCourseProgress,
   getCourseResume,
+  getCourseTimeline,
   localDateIso,
   updateCourseCredit,
   type AppState,
@@ -23,13 +25,17 @@ import {
   type PlayerAdapter,
   type TimeRange
 } from '@focusreels/core';
-import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, PANEL } from '@focusreels/ui';
+import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, FIELD, PANEL } from '@focusreels/ui';
 import { createCourseApi, type ImportScope } from './api.js';
 import { CoursePlayer } from './CoursePlayer.js';
+import { CourseLibrary, type CourseLibraryDetails } from './CourseLibrary.js';
 import { clockTime, shortDate, videoMinutes } from './format.js';
 import { ChatGptConnection, CourseImportPanel, CourseLinkForm, useImportJobs } from './import.js';
 import { CourseMeter, CourseOutlineList } from './outline.js';
 import { PaceForm } from './pace.js';
+import { SAMPLE_COURSE_ID, sampleCourse } from './sample.js';
+import { StudyProgress } from './StudyProgress.js';
+import { StudyFeedback } from './StudyFeedback.js';
 
 interface Props {
   state: AppState;
@@ -37,6 +43,8 @@ interface Props {
   createPlayer: (node: HTMLElement, onError: () => void) => PlayerAdapter;
   fetchImpl?: typeof fetch;
   todayIsoOverride?: string;
+  section: 'library' | 'plan';
+  onSectionChange: (section: 'library' | 'plan') => void;
 }
 
 interface Session {
@@ -45,10 +53,16 @@ interface Session {
   startSec: number;
   stopSec: number;
   sequence: number;
+  autoplay: boolean;
+  focusHeading: boolean;
 }
 
 const EMPTY_COURSES = emptyCourseState();
-const RESUME_BUTTON = BTN_PRIMARY.replace('h-9', 'min-h-11') + ' max-w-full break-all py-2 text-left';
+const RESUME_BUTTON = BTN_PRIMARY.replace('h-9', 'min-h-11') + ' max-w-full [overflow-wrap:anywhere] py-2 text-left';
+
+function studyDay(record: CourseRecord, readCoverage: (id: string) => TimeRange[], today: string) {
+  return record.day?.dateIso === today ? record.day : createCourseDay(record.outline, record.pace, readCoverage, today);
+}
 
 function outlineSignature(outline: CourseOutline): string {
   return JSON.stringify([
@@ -83,37 +97,47 @@ function useToday(override?: string) {
   return override ?? today;
 }
 
-export function CourseWorkspace({ state, onChange, createPlayer, fetchImpl, todayIsoOverride }: Props) {
+export function CourseWorkspace({
+  state, onChange, createPlayer, fetchImpl, todayIsoOverride, section, onSectionChange
+}: Props) {
   const today = useToday(todayIsoOverride);
   const api = useMemo(() => createCourseApi(fetchImpl), [fetchImpl]);
   const courses = state.courseState ?? EMPTY_COURSES;
   const activeId = courses.activeCourseId;
-  const course = activeId ? courses.records[activeId] : undefined;
+  const records = Object.values(courses.records);
+  const selected = activeId ? courses.records[activeId] : undefined;
+  const course = selected && !selected.archived ? selected : records.find((record) => !record.archived);
   const { jobs, rememberJob, unreachable } = useImportJobs(api, courses.pendingJobIds);
   const [importId, setImportId] = useState<string | null>(null);
+  const [showAdd, setShowAdd] = useState(false);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState('');
   const [editingPace, setEditingPace] = useState(false);
   const [catchUp, setCatchUp] = useState<{ courseId: string; dailyMinutes: number } | null>(null);
   const [session, setSession] = useState<Session | null>(null);
+  const sequenceRef = useRef(0);
   const [revealOutline, setRevealOutline] = useState(false);
   const lessonHeading = useRef<HTMLHeadingElement>(null);
   const readCoverage = (videoId: string) => courseCoverage(state, videoId);
 
   useEffect(() => {
-    if (session) lessonHeading.current?.focus();
+    if (session?.focusHeading) lessonHeading.current?.focus();
   }, [session]);
+  useEffect(() => {
+    if (section === 'library') setSession(null);
+  }, [section]);
 
   function changeCourses(update: (courseState: CourseState) => CourseState) {
     onChange((current) => ({ ...current, courseState: update(current.courseState ?? EMPTY_COURSES) }));
   }
 
-  function selectCourse(id: string | null) {
+  function selectCourse(id: string) {
     setSession(null);
     setEditingPace(false);
     setImportId(null);
     setRevealOutline(false);
     changeCourses((previous) => ({ ...previous, activeCourseId: id }));
+    onSectionChange('plan');
   }
 
   function saveRecord(record: CourseRecord, select = false) {
@@ -125,7 +149,7 @@ export function CourseWorkspace({ state, onChange, createPlayer, fetchImpl, toda
   }
 
   useEffect(() => {
-    if (!course || course.day?.dateIso === today) return;
+    if (section !== 'plan' || !course || course.day?.dateIso === today) return;
     onChange((current) => {
       const library = current.courseState;
       const active = library?.records[course.id];
@@ -133,7 +157,7 @@ export function CourseWorkspace({ state, onChange, createPlayer, fetchImpl, toda
       const day = createCourseDay(active.outline, active.pace, (id) => courseCoverage(current, id), today);
       return { ...current, courseState: { ...library, records: { ...library.records, [active.id]: { ...active, day } } } };
     });
-  }, [course, today, onChange]);
+  }, [course, today, onChange, section]);
 
   useEffect(() => {
     if (course?.pace.mode !== 'date' || !course.day || course.day.dateIso >= today ||
@@ -158,16 +182,27 @@ export function CourseWorkspace({ state, onChange, createPlayer, fetchImpl, toda
     }
   }
 
-  function openLesson(record: CourseRecord, lesson: CourseLesson, startSec: number, ignoreDay = false) {
-    const day = record.day?.dateIso === today ? record.day : createCourseDay(record.outline, record.pace, readCoverage, today);
+  function openLesson(
+    record: CourseRecord,
+    lesson: CourseLesson,
+    startSec: number,
+    options: { ignoreDay?: boolean; autoplay?: boolean; focusHeading?: boolean } = {}
+  ) {
+    const day = studyDay(record, readCoverage, today);
     const assignedToLesson = day.assignments.filter((item) => item.lessonId === lesson.id);
     const dayProgress = getCourseDayProgress(day, readCoverage);
     const assignedEnd = Math.max(0, ...assignedToLesson.map((item) => item.endSec));
-    const stopSec = !ignoreDay && !dayProgress.complete && assignedEnd > startSec
+    const stopSec = !options.ignoreDay && !dayProgress.complete && assignedEnd > startSec
       ? Math.min(assignedEnd, lesson.endSec)
       : lesson.endSec;
-    saveRecord({ ...record, day, resume: { lessonId: lesson.id, timeSec: startSec } }, true);
-    setSession((current) => ({ courseId: record.id, lesson, startSec, stopSec, sequence: (current?.sequence ?? 0) + 1 }));
+    const sequence = ++sequenceRef.current;
+    saveRecord({ ...record, day, lastStudiedAtIso: new Date().toISOString(), resume: { lessonId: lesson.id, timeSec: startSec } }, true);
+    setSession({
+      courseId: record.id, lesson, startSec, stopSec, sequence,
+      autoplay: options.autoplay ?? false,
+      focusHeading: options.focusHeading ?? true
+    });
+    if (section !== 'plan') onSectionChange('plan');
   }
 
   function startCourse(job: CourseImportJob, pace: CoursePace) {
@@ -176,17 +211,22 @@ export function CourseWorkspace({ state, onChange, createPlayer, fetchImpl, toda
     const record = { ...draft, id: job.id, outline: job.outline, pace, day: undefined };
     const next = getCourseResume(record, readCoverage);
     setImportId(null);
+    setShowAdd(false);
     if (next) openLesson(record, next.lesson, next.timeSec);
-    else saveRecord(record, true);
+    else {
+      saveRecord(record, true);
+      onSectionChange('plan');
+    }
   }
 
-  function checkpoint(courseId: string, lesson: CourseLesson, timeSec: number, played: TimeRange[]) {
+  function checkpoint(courseId: string, sequence: number, lesson: CourseLesson, timeSec: number, played: TimeRange[]) {
     onChange((current) => {
       let next = current;
       for (const range of played) next = updateCourseCredit(next, lesson.videoId, range, 'playback');
       const library = next.courseState;
       const record = library?.records[courseId];
-      if (!library || !record || record.resume?.lessonId !== lesson.id || record.resume.timeSec === timeSec) return next;
+      if (sequence !== sequenceRef.current || !library || !record ||
+          record.resume?.lessonId !== lesson.id || record.resume.timeSec === timeSec) return next;
       return {
         ...next,
         courseState: { ...library, records: { ...library.records, [record.id]: {
@@ -201,60 +241,101 @@ export function CourseWorkspace({ state, onChange, createPlayer, fetchImpl, toda
     (job): job is CourseImportJob => Boolean(job && !courses.records[job.id])
   );
 
-  if (!course) {
-    const draft = selectedJob ?? pending[0];
+  function openFromLibrary(id: string) {
+    const record = courses.records[id];
+    if (!record || record.archived) return;
+    const day = studyDay(record, readCoverage, today);
+    const next = getCourseDayResume(record, day, readCoverage) ?? getCourseResume(record, readCoverage);
+    const progress = getCourseProgress(record.outline, readCoverage);
+    if (next && (progress.nextLesson || progress.totalModules === 0)) {
+      openLesson(record, next.lesson, next.timeSec, { ignoreDay: getCourseDayProgress(day, readCoverage).complete });
+    } else {
+      selectCourse(id);
+    }
+  }
+
+  function updateDetails(id: string, details: CourseLibraryDetails) {
+    changeCourses((previous) => {
+      const record = previous.records[id];
+      if (!record) return previous;
+      const updated = { ...record, ...details };
+      if (details.title !== undefined) updated.title = details.title.trim().slice(0, 160) || undefined;
+      if (details.collection !== undefined) updated.collection = details.collection.trim().slice(0, 48) || undefined;
+      return {
+        ...previous,
+        activeCourseId: updated.archived && previous.activeCourseId === id ? null : previous.activeCourseId,
+        records: { ...previous.records, [id]: updated }
+      };
+    });
+  }
+
+  if (section === 'library') {
+    const firstCourse = records.length === 0 && pending.length === 0;
+    const adding = !selectedJob && (showAdd || firstCourse);
     return (
-      <div className="mx-auto max-w-4xl space-y-7">
-        <section className="max-w-2xl space-y-4">
-          <div className="space-y-1">
-            <h2 className="text-2xl font-semibold tracking-tight">Create a course</h2>
-            <p className="text-sm text-fg-2">Paste a link. FocusReels builds the lessons and helps you set a pace.</p>
-          </div>
-          <CourseLinkForm onStart={(url, scope) => void startImport(url, scope)} busy={starting} />
-          {error ? <p className="text-sm text-tone-alert" role="alert">{error}</p> : null}
-          {unreachable ? <p className="text-sm text-fg-3" role="status">Waiting for the course service. Imports will refresh when it reconnects.</p> : null}
-          <ChatGptConnection api={api} />
-        </section>
-        {draft ? (
-          <CourseImportPanel key={draft.id} job={draft} todayIso={today} api={api} onUpdate={rememberJob}
-            initialPace={courses.records[draft.id]?.pace}
-            onStartCourse={startCourse} onDismiss={() => {
-              setImportId(null);
-              changeCourses((previous) => ({ ...previous, pendingJobIds: previous.pendingJobIds.filter((id) => id !== draft.id) }));
-            }} />
-        ) : null}
-        {pending.filter((job) => job.id !== draft?.id).map((job) => (
-          <button type="button" className={BTN_SECONDARY} key={job.id} onClick={() => setImportId(job.id)}>
-            {job.outline?.title ?? 'Open saved import'}
-          </button>
-        ))}
-        {Object.keys(courses.records).length ? (
-          <section className="space-y-2">
-            <h2 className="text-lg font-semibold">Your courses</h2>
-            <ul className="divide-y divide-line">
-              {Object.values(courses.records).map((record) => {
-                const progress = getCourseProgress(record.outline, readCoverage);
-                return (
-                  <li key={record.id}>
-                    <button type="button" className="flex min-h-14 w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-surface"
-                      onClick={() => selectCourse(record.id)}>
-                      <BookOpen aria-hidden="true" size={18} className="shrink-0 text-accent-text" />
-                      <span className="min-w-0 grow break-words">{record.outline.title}</span>
-                      <span className="shrink-0 text-sm text-fg-3">{progress.completedModules} / {progress.totalModules}</span>
-                      <ArrowRight aria-hidden="true" size={16} className="shrink-0 text-fg-3" />
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        ) : null}
+      <div className="mx-auto max-w-5xl space-y-5">
+        <CourseLibrary records={records} activeCourseId={activeId} readCoverage={readCoverage}
+          imports={pending} onOpenCourse={openFromLibrary} onUpdateCourse={updateDetails}
+          onOpenImport={(id) => { setImportId(id); setShowAdd(false); }}
+          onAddCourse={() => {
+            setError('');
+            setImportId(null);
+            setShowAdd(true);
+            requestAnimationFrame(() => document.querySelector<HTMLInputElement>('#course-import-form input')?.focus());
+          }}
+          beforeCourses={selectedJob ? (
+            <section className="space-y-3">
+              <button type="button" className={BTN_GHOST} onClick={() => { setImportId(null); setShowAdd(false); }}>
+                <ArrowLeft aria-hidden="true" size={14} /> Back to library
+              </button>
+              <CourseImportPanel key={selectedJob.id} job={selectedJob} todayIso={today} api={api} onUpdate={rememberJob}
+                initialPace={courses.records[selectedJob.id]?.pace}
+                onStartCourse={startCourse} onDismiss={() => {
+                  setImportId(null);
+                  setShowAdd(false);
+                  changeCourses((previous) => ({ ...previous, pendingJobIds: previous.pendingJobIds.filter((id) => id !== selectedJob.id) }));
+                }} />
+            </section>
+          ) : adding ? (
+            <section id="course-import-form" className={PANEL + ' max-w-3xl space-y-4'}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xl font-semibold tracking-tight">Create a course</h3>
+                {!firstCourse ? <button type="button" className={BTN_GHOST} onClick={() => setShowAdd(false)}>Close</button> : null}
+              </div>
+              <CourseLinkForm onStart={(url, scope) => void startImport(url, scope)} busy={starting} />
+              {error ? <p className="text-sm text-tone-alert" role="alert">{error}</p> : null}
+              {firstCourse ? (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-3">
+                  <button type="button" className={BTN_SECONDARY.replace('h-9', 'min-h-11')} onClick={() => {
+                    const example = courses.records[SAMPLE_COURSE_ID] ?? sampleCourse();
+                    saveRecord(example, true);
+                    setShowAdd(false);
+                    onSectionChange('plan');
+                  }}>Try a sample course</button>
+                  <p className="text-sm text-fg-3">Four short SQL lessons.</p>
+                </div>
+              ) : null}
+            </section>
+          ) : null} />
+        {unreachable ? <p className="text-sm text-fg-3" role="status">Waiting for the course service. Imports will refresh when it reconnects.</p> : null}
+        <div className="border-t border-line pt-2"><ChatGptConnection api={api} /></div>
       </div>
     );
   }
 
+  if (!course) {
+    return (
+      <section className={PANEL + ' mx-auto max-w-xl space-y-3'}>
+        <h2 className="text-xl font-semibold">Study plan</h2>
+        <p className="text-sm text-fg-2">Add a course to choose a daily pace or a finish date.</p>
+        <button type="button" className={BTN_PRIMARY} onClick={() => { setShowAdd(true); onSectionChange('library'); }}>Add course</button>
+      </section>
+    );
+  }
+
   const progress = getCourseProgress(course.outline, readCoverage);
-  const day = course.day?.dateIso === today ? course.day : createCourseDay(course.outline, course.pace, readCoverage, today);
+  const courseTitle = course.title ?? course.outline.title;
+  const day = studyDay(course, readCoverage, today);
   const daily = getCourseDayProgress(day, readCoverage);
   const forecast = getCoursePlanForecast(course.outline, course.pace, readCoverage, today, day);
   const saved = getCourseResume(course, readCoverage);
@@ -265,6 +346,10 @@ export function CourseWorkspace({ state, onChange, createPlayer, fetchImpl, toda
   const pendingOutline = job?.status === 'ready' && job.outline && outlineSignature(job.outline) !== outlineSignature(course.outline)
     ? job.outline : null;
   const modules = course.outline.modules;
+  const requiredModules = modules.filter((module) => module.lessons.some((lesson) => !lesson.optional));
+  const requiredLessons = requiredModules.flatMap((module) => module.lessons.filter((lesson) => !lesson.optional));
+  const completedIds = new Set(progress.completedLessonIds);
+  const completedRequiredLessons = requiredLessons.filter((lesson) => completedIds.has(lesson.id)).length;
   const assignmentNames = (ids: string[]) => {
     const names = new Set(modules.flatMap((module) => module.lessons.some((lesson) => ids.includes(lesson.id)) ? [module.title] : []));
     return [...names].join(', ');
@@ -282,7 +367,9 @@ export function CourseWorkspace({ state, onChange, createPlayer, fetchImpl, toda
   if (playing) {
     const lesson = playing.lesson;
     const module = modules.find((item) => item.lessons.some((entry) => entry.id === lesson.id));
-    const done = progress.completedLessonIds.includes(lesson.id);
+    const moduleLessons = module?.lessons.filter((item) => !item.optional) ?? [];
+    const done = completedIds.has(lesson.id);
+    const moduleDone = moduleLessons.length > 0 && moduleLessons.every((item) => completedIds.has(item.id));
     const manual = state.courseState?.sources[lesson.videoId]?.manual.some(
       (range) => range.startSec === lesson.startSec && range.endSec === lesson.endSec
     );
@@ -291,6 +378,10 @@ export function CourseWorkspace({ state, onChange, createPlayer, fetchImpl, toda
     const upcoming = progress.nextLesson;
     const dayDone = day.targetSec > 0 && daily.complete;
     const reachedBoundary = position >= playing.stopSec;
+    const timeline = getCourseTimeline(course.outline, lesson.videoId);
+    const lastAssignment = day.assignments.at(-1);
+    const dayStopSec = !dayDone && lastAssignment?.videoId === lesson.videoId && playing.startSec < lastAssignment.endSec
+      ? lastAssignment.endSec : 0;
     function addBookmark() {
       changeCourses((previous) => {
         const source = previous.sources[lesson.videoId] ?? { played: [], manual: [], bookmarks: [] };
@@ -311,40 +402,42 @@ export function CourseWorkspace({ state, onChange, createPlayer, fetchImpl, toda
         <button type="button" className={BTN_GHOST} onClick={() => setSession(null)}>
           <ArrowLeft aria-hidden="true" size={14} /> Back to course
         </button>
-        <div className="grid items-start gap-5 md:grid-cols-[minmax(0,1.9fr)_minmax(0,1fr)]">
+        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,2.05fr)_minmax(0,1fr)]">
           <section className="min-w-0 space-y-4">
             <div>
-              <p className="break-words text-sm text-fg-3">{course.outline.title}{module ? ' / ' + module.title : ''}</p>
+              <p className="break-words text-sm text-fg-3">{courseTitle}{module ? ' / ' + module.title : ''}</p>
               <h2 ref={lessonHeading} tabIndex={-1} className="mt-1 break-words text-2xl font-semibold tracking-tight">{lesson.title}</h2>
               {lesson.summary ? <p className="mt-2 text-sm text-fg-2">{lesson.summary}</p> : null}
             </div>
-            <CoursePlayer sequence={playing.sequence} lesson={lesson} startSec={playing.startSec} stopSec={playing.stopSec}
-              createPlayer={createPlayer} onCheckpoint={(sourceLesson, timeSec, ranges) => checkpoint(course.id, sourceLesson, timeSec, ranges)} />
-            <div className="flex flex-wrap gap-2">
-              {!done || manual ? (
-                <button type="button" className={BTN_SECONDARY} onClick={() => onChange((current) =>
+            <div className="lg:sticky lg:top-16 lg:z-10">
+              <StudyProgress lessonNumber={lesson.optional ? 0 : requiredLessons.findIndex((item) => item.id === lesson.id) + 1}
+                lessonCount={requiredLessons.length} moduleNumber={module ? requiredModules.indexOf(module) + 1 : 0}
+                moduleCount={progress.totalModules} completedLessons={completedRequiredLessons}
+                completedModules={progress.completedModules} dayTargetSec={day.targetSec} dayCompletedSec={daily.completedSec}
+                courseTotalSec={progress.totalSec} courseRemainingSec={progress.remainingSec} optional={Boolean(lesson.optional)}
+                moduleSteps={moduleLessons.map(({ id }) => ({ id, active: id === lesson.id, complete: completedIds.has(id) }))} />
+            </div>
+            <CoursePlayer sequence={playing.sequence} lesson={lesson} startSec={playing.startSec} stopSec={playing.stopSec} autoplay={playing.autoplay}
+              dayStopSec={dayStopSec} timeline={timeline}
+              played={state.courseState?.sources[lesson.videoId]?.played ?? []} credited={readCoverage(lesson.videoId)}
+              markControl={!done || manual ? (
+                <button type="button" className={BTN_SECONDARY.replace('h-9', 'min-h-11')} onClick={() => onChange((current) =>
                   updateCourseCredit(current, lesson.videoId, lesson, manual ? 'undo' : 'mark'))}>
+                  {manual ? <Check aria-hidden="true" size={16} className="text-accent-text" /> : null}
                   {manual ? 'Undo mark done' : 'Mark lesson done'}
                 </button>
               ) : null}
-              <button type="button" className={BTN_GHOST} onClick={addBookmark}><Bookmark size={14} aria-hidden="true" /> Bookmark</button>
-              <a href={sourceUrl} target="_blank" rel="noreferrer" className={BTN_GHOST}>Open on YouTube</a>
-            </div>
-            {bookmarks.length ? (
-              <details className="text-sm">
-                <summary className="min-h-9 cursor-pointer content-center text-fg-2">Bookmarks</summary>
-                {bookmarks.map((item) => <button key={item.id} className={BTN_GHOST} onClick={() =>
-                  openLesson(course, lesson, item.timestampSec, true)}>{clockTime(item.timestampSec - lesson.startSec)} · {item.title}</button>)}
-              </details>
-            ) : null}
-            {done || dayDone || reachedBoundary ? (
-              <div className={PANEL + ' space-y-2'}>
-                <p role="status" className="flex items-center gap-2 text-sm font-semibold">
-                  {done || dayDone ? <Check aria-hidden="true" className="text-accent-text" size={16} /> : null}
-                  {finished ? 'Course complete' : dayDone ? 'Today’s plan complete' : done ? 'Lesson complete' : 'This lesson has unwatched sections'}
-                </p>
-                {done && (finished || dayDone) ? <p className="text-sm text-fg-2">Lesson complete</p> : null}
-                {done && module?.lessons.filter((item) => !item.optional).every((item) => progress.completedLessonIds.includes(item.id)) ? (
+              onSeek={(target, wasPlaying) => {
+                const hit = findCourseLessonAt(course.outline, lesson.videoId, target, lesson.id);
+                if (hit) openLesson(course, hit.lesson, hit.timeSec, { autoplay: wasPlaying, focusHeading: false });
+              }}
+              createPlayer={createPlayer} onCheckpoint={(sequence, sourceLesson, timeSec, ranges) =>
+                checkpoint(course.id, sequence, sourceLesson, timeSec, ranges)} />
+            <StudyFeedback sequence={playing.sequence} courseTitle={courseTitle} moduleTitle={module?.title ?? ''}
+              lessonTitle={lesson.title} totalModules={progress.totalModules} moduleLessons={moduleLessons.length}
+              targetSec={day.targetSec} atBoundary={reachedBoundary}
+              completed={{ course: finished, day: dayDone, module: moduleDone, lesson: done }}>
+                {done && moduleDone && module ? (
                   <details className="text-sm text-fg-2">
                     <summary className="cursor-pointer">Review {module.title}</summary>
                     <p className="mt-1">Recall a step or example from “{lesson.title}”.</p>
@@ -368,13 +461,23 @@ export function CourseWorkspace({ state, onChange, createPlayer, fetchImpl, toda
                       const withoutResume = { ...course, resume: undefined };
                       const start = (dayDone ? null : getCourseDayResume(withoutResume, day, readCoverage))
                         ?? getCourseResume(withoutResume, readCoverage);
-                      if (start) openLesson(course, start.lesson, start.timeSec, dayDone);
+                      if (start) openLesson(course, start.lesson, start.timeSec, { ignoreDay: dayDone });
                     }}>
                       {dayDone ? 'Keep going' : done ? 'Next lesson · ' + videoMinutes(upcoming.endSec - upcoming.startSec) : 'Resume unwatched section'}
                     </button>
                   ) : null}
                 </div>
-              </div>
+            </StudyFeedback>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" className={BTN_GHOST.replace('h-8', 'min-h-11')} onClick={addBookmark}><Bookmark size={14} aria-hidden="true" /> Bookmark</button>
+              <a href={sourceUrl} target="_blank" rel="noreferrer" className={BTN_GHOST}>Open on YouTube</a>
+            </div>
+            {bookmarks.length ? (
+              <details className="text-sm">
+                <summary className="min-h-11 cursor-pointer content-center text-fg-2">Bookmarks</summary>
+                {bookmarks.map((item) => <button key={item.id} className={BTN_GHOST} onClick={() =>
+                  openLesson(course, lesson, item.timestampSec, { ignoreDay: true })}>{clockTime(item.timestampSec - lesson.startSec)} · {item.title}</button>)}
+              </details>
             ) : null}
           </section>
           {outline}
@@ -386,50 +489,62 @@ export function CourseWorkspace({ state, onChange, createPlayer, fetchImpl, toda
   return (
     <div className="mx-auto max-w-5xl space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <button type="button" className={BTN_GHOST} onClick={() => selectCourse(null)}>
-          <ArrowLeft aria-hidden="true" size={14} /> Courses
+        <button type="button" className={BTN_GHOST} onClick={() => onSectionChange('library')}>
+          <ArrowLeft aria-hidden="true" size={14} /> Library
         </button>
-        <button type="button" className={BTN_GHOST} onClick={() => selectCourse(null)}>
-          <Plus aria-hidden="true" size={14} /> New course
-        </button>
+        {records.filter((item) => !item.archived).length > 1 ? (
+          <label className="flex min-w-0 items-center gap-2 text-sm text-fg-3">
+            Course
+            <select className={FIELD + ' min-h-11 min-w-0 max-w-[15rem]'} value={course.id}
+              onChange={(event) => selectCourse(event.currentTarget.value)}>
+              {records.filter((item) => !item.archived).map((item) => <option key={item.id} value={item.id}>{item.title ?? item.outline.title}</option>)}
+            </select>
+          </label>
+        ) : null}
       </div>
       <header className="max-w-2xl">
-        <h2 className="break-words text-3xl font-semibold tracking-tight">{course.outline.title}</h2>
+        <h2 className="break-words text-3xl font-semibold tracking-tight">{courseTitle}</h2>
         <p className="mt-2 text-sm text-fg-2">
           <strong>{progress.completedModules} of {progress.totalModules} modules complete</strong>
+          {' · '}{completedRequiredLessons} of {requiredLessons.length} lessons complete
           {' · '}{videoMinutes(progress.remainingSec)} left at 1×
         </p>
         <CourseMeter label="Course progress" max={progress.totalSec} value={progress.totalSec - progress.remainingSec} />
       </header>
       <div className="grid items-start gap-5 md:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
-        <section className={PANEL + ' min-w-0 space-y-4'} aria-label="Today's study">
-          <div className="space-y-1">
-            <h3 className="text-lg font-semibold">
-              {finished ? 'Course complete' : daily.complete ? 'Today’s plan complete' : 'Today’s study'}
-            </h3>
-            {todayModules ? <p className="text-sm text-fg-2">{todayModules}</p> : null}
-            {!finished && next ? (
-              <p className="break-words text-sm text-fg-2">
-                {next.lesson.title} · {videoMinutes(next.lesson.endSec - next.timeSec)} left
-                {next.timeSec > next.lesson.startSec ? ' · Resume at ' + clockTime(next.timeSec - next.lesson.startSec) : ''}
-              </p>
-            ) : null}
-          </div>
-          {day.targetSec > 0 ? (
-            <div>
-              <p className="text-sm tabular-nums text-fg-2">{videoMinutes(Math.min(day.targetSec, daily.completedSec))} of {videoMinutes(day.targetSec)} planned</p>
-              <CourseMeter label="Today’s progress" max={day.targetSec} value={daily.completedSec} />
+        <div className="min-w-0 space-y-4">
+          <section className={PANEL + ' min-w-0 space-y-4'} aria-label="Today's study">
+            <div className="space-y-1">
+              <h3 className="text-lg font-semibold">
+                {finished ? 'Course complete' : daily.complete ? 'Today’s plan complete' : 'Today’s study'}
+              </h3>
+              {todayModules ? <p className="text-sm text-fg-2">{todayModules}</p> : null}
+              {!finished && next ? (
+                <p className="break-words text-sm text-fg-2">
+                  {next.lesson.title} · {videoMinutes(next.lesson.endSec - next.timeSec)} left
+                  {next.timeSec > next.lesson.startSec ? ' · Resume at ' + clockTime(next.timeSec - next.lesson.startSec) : ''}
+                </p>
+              ) : null}
             </div>
-          ) : null}
-          {next && !finished ? <button type="button" className={RESUME_BUTTON} onClick={() => openLesson(course, next.lesson, next.timeSec, daily.complete)}>
-            <span>{daily.complete ? 'Keep going · ' : 'Resume '}{next.lesson.title}</span>
-          </button> : null}
-          {saved && saved.lesson.id !== next?.lesson.id ? (
-            <button type="button" className={BTN_GHOST + ' h-auto min-h-9 max-w-full break-words text-left'}
-              onClick={() => openLesson(course, saved.lesson, saved.timeSec, true)}>Resume saved lesson</button>
-          ) : null}
+            {day.targetSec > 0 ? (
+              <div>
+                <p className="text-sm tabular-nums text-fg-2">{videoMinutes(Math.min(day.targetSec, daily.completedSec))} of {videoMinutes(day.targetSec)} planned</p>
+                <CourseMeter label="Today’s progress" max={day.targetSec} value={daily.completedSec} />
+              </div>
+            ) : null}
+            {next && !finished ? (
+              <button type="button" className={RESUME_BUTTON} onClick={() => openLesson(course, next.lesson, next.timeSec, { ignoreDay: daily.complete })}>
+                <span>{daily.complete ? 'Keep going · ' : 'Resume '}{next.lesson.title}</span>
+              </button>
+            ) : null}
+            {saved && saved.lesson.id !== next?.lesson.id ? (
+              <button type="button" className={BTN_GHOST + ' h-auto min-h-11 max-w-full break-words text-left'}
+                onClick={() => openLesson(course, saved.lesson, saved.timeSec, { ignoreDay: true })}>Resume saved lesson</button>
+            ) : null}
+          </section>
           {!finished ? (
-            <div className="space-y-2 border-t border-line pt-3">
+            <section className={PANEL + ' space-y-3'} aria-label="Study plan">
+              <h3 className="text-base font-semibold">Study plan</h3>
               {catchUpPace && course.pace.mode === 'date' ? (
                 <div className="space-y-2">
                   <p className="text-sm text-fg-2">Your progress is saved. Choose how to pace the work that remains.</p>
@@ -464,12 +579,12 @@ export function CourseWorkspace({ state, onChange, createPlayer, fetchImpl, toda
               ) : (
                 <button type="button" className={BTN_GHOST} onClick={() => setEditingPace(true)}>Adjust plan</button>
               )}
-            </div>
+              <CourseSchedule course={course} today={today} readCoverage={readCoverage} />
+            </section>
           ) : null}
-        </section>
+        </div>
         {outline}
       </div>
-      {!finished ? <CourseSchedule course={course} today={today} readCoverage={readCoverage} /> : null}
       {job && (job.status === 'running' || job.status === 'queued') ? (
         <p role="status" className="text-sm text-fg-3">{job.processed} of {job.total} videos checked. You can study the current outline.</p>
       ) : null}
@@ -484,7 +599,7 @@ export function CourseWorkspace({ state, onChange, createPlayer, fetchImpl, toda
       ) : null}
       {job && !pendingOutline && (job.status === 'paused' || job.status === 'failed' || job.outline?.unavailable.length) ? (
         <button type="button" className={BTN_SECONDARY} onClick={() => {
-          selectCourse(null);
+          onSectionChange('library');
           setImportId(job.id);
         }}>Manage imported videos</button>
       ) : null}

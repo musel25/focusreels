@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { createMemoryStorageAdapter } from '@focusreels/core';
@@ -32,6 +32,19 @@ const job = {
 };
 
 describe('Course flow', () => {
+  it('opens in the course library with reels behind a secondary control', async () => {
+    const user = userEvent.setup();
+    render(<App storageAdapter={createMemoryStorageAdapter()} />);
+    expect(await screen.findByRole('heading', { name: 'Course library' })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Watch' })).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Plan' })).toBeInTheDocument();
+    await user.click(screen.getByText('More options', { exact: true }));
+    await user.click(screen.getByRole('button', { name: 'Classic reels' }));
+    expect(screen.getByRole('tab', { name: 'Watch' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Back to courses' }));
+    expect(screen.queryByRole('tab', { name: 'Watch' })).not.toBeInTheDocument();
+  });
+
   it('builds a course, saves a paused position, and requires credit to finish a lesson', async () => {
     const user = userEvent.setup();
     const storage = createMemoryStorageAdapter();
@@ -61,16 +74,45 @@ describe('Course flow', () => {
     session.unmount();
 
     render(<App {...props} />);
+    await user.click(screen.getByRole('tab', { name: 'Plan' }));
     await user.click(await screen.findByRole('button', { name: 'Resume Select rows' }));
     await waitFor(() => expect(players.at(-1)?.getCurrentTime()).toBe(42));
     expect(players.at(-1)?.getSnapshot().isPlaying).toBe(false);
 
+    const timeline = screen.getByRole('slider');
+    act(() => timeline.focus());
+    fireEvent.keyDown(timeline, { key: 'End' });
+    await screen.findByRole('heading', { name: 'Filter rows' });
+    await waitFor(() => expect(players.at(-1)?.getCurrentTime() ?? 0).toBeGreaterThan(238));
+    expect(screen.getByRole('slider')).toHaveFocus();
+    expect(players.at(-1)?.getSnapshot().isPlaying).toBe(false);
+    expect(screen.getByRole('progressbar', { name: /course/i })).toHaveAttribute('aria-valuenow', '0');
+    fireEvent.keyDown(screen.getByRole('slider'), { key: 'Home' });
+    await screen.findByRole('heading', { name: 'Select rows' });
+
+    act(() => players.at(-1)?.simulateTime(180));
+    await screen.findByRole('heading', { name: 'Filter rows' });
+    expect(screen.getByRole('progressbar', { name: /course/i })).toHaveAttribute('aria-valuenow', '0');
+    fireEvent.keyDown(screen.getByRole('slider'), { key: 'Home' });
+    await screen.findByRole('heading', { name: 'Select rows' });
+    const clock = vi.spyOn(performance, 'now');
+    try {
+      act(() => {
+        clock.mockReturnValue(5_000);
+        players.at(-1)?.simulatePlaying(true);
+        clock.mockReturnValue(7_000);
+        players.at(-1)?.simulateTime(2);
+      });
+    } finally {
+      clock.mockRestore();
+    }
+    expect(screen.getByRole('slider').querySelector('[data-layer="played"]')).not.toBeNull();
     act(() => players.at(-1)?.simulateTime(120));
     act(() => players.at(-1)?.simulatePlaying(true));
     expect(players.at(-1)?.getSnapshot().isPlaying).toBe(false);
     expect(screen.queryByText('Lesson complete')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Mark lesson done' }));
-    expect(await screen.findByText('Lesson complete')).toBeInTheDocument();
+    expect(await screen.findByText('Today’s plan complete')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Done for today' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Keep going' })).toBeInTheDocument();
   });

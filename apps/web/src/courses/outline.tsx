@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ArrowUpRight, Check, ChevronDown, Circle } from 'lucide-react';
 import type { CourseLesson, CourseOutline } from '@focusreels/core';
 import { videoMinutes } from './format.js';
@@ -15,40 +15,44 @@ interface OutlineProps {
 export function CourseOutlineList({ outline, completedIds = [], activeLessonId, onOpenLesson, reveal, headingId }: OutlineProps) {
   const [wide] = useState(() => typeof matchMedia === 'function' && matchMedia('(min-width: 768px)').matches);
   const complete = new Set(completedIds);
+  const moduleProgress = outline.modules.map((module) => {
+    const required = module.lessons.filter((lesson) => !lesson.optional);
+    const done = required.filter((lesson) => complete.has(lesson.id)).length;
+    return { module, total: required.length, done, finished: required.length > 0 && done === required.length };
+  });
+  const requiredCount = moduleProgress.filter(({ total }) => total > 0).length;
+  const finishedCount = moduleProgress.filter(({ finished }) => finished).length;
   return (
-    <details open={wide || reveal} className="group min-w-0 rounded-xl border border-line bg-surface">
+    <details open={wide || reveal} className="group/outline min-w-0 rounded-xl border border-line bg-surface">
       <summary id={headingId} className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-semibold [&::-webkit-details-marker]:hidden">
         Course outline
-        <ChevronDown aria-hidden="true" size={16} className="text-fg-3 group-open:rotate-180" />
+        <span className="ml-auto text-xs font-normal tabular-nums text-fg-3">
+          {requiredCount ? `${finishedCount} of ${requiredCount} modules` : `${outline.modules.length} optional modules`}
+        </span>
+        <ChevronDown aria-hidden="true" size={16} className="shrink-0 text-fg-3 group-open/outline:rotate-180" />
       </summary>
       <ol className="divide-y divide-line border-t border-line">
-        {outline.modules.map((module) => {
-          const required = module.lessons.filter((lesson) => !lesson.optional);
-          const done = required.filter((lesson) => complete.has(lesson.id)).length;
-          const finished = required.length > 0 && done === required.length;
+        {moduleProgress.map(({ module, total, done, finished }, index) => {
+          const active = module.lessons.some((lesson) => lesson.id === activeLessonId);
           return (
-            <li key={module.id} className="space-y-2 px-4 py-3">
-              <div className="flex items-start gap-2.5">
-                {finished
-                  ? <Check aria-hidden="true" size={16} className="mt-0.5 shrink-0 text-accent-text" />
-                  : <Circle aria-hidden="true" size={14} className="mt-1 shrink-0 text-fg-3" />}
-                <div className="min-w-0">
-                  <h3 className="break-words text-sm font-semibold">{module.title}</h3>
-                  <p className="text-xs text-fg-3">
-                    {finished ? 'Complete' : done + ' of ' + required.length + ' required lessons complete'}
-                  </p>
-                </div>
-              </div>
-              {onOpenLesson ? (
-                <ul className="space-y-1 pl-6">
+            <li key={module.id}>
+              <details open={active || (!activeLessonId && index === 0)} className="group/module">
+                <summary className="flex min-h-11 cursor-pointer list-none items-start gap-2.5 px-4 py-3 [&::-webkit-details-marker]:hidden">
+                  {finished
+                    ? <Check aria-hidden="true" size={16} className="mt-0.5 shrink-0 text-accent-text" />
+                    : <Circle aria-hidden="true" size={14} className="mt-1 shrink-0 text-fg-3" />}
+                  <span className="min-w-0 grow">
+                    <span className="block break-words text-sm font-semibold">{module.title}</span>
+                    <span className="block text-xs text-fg-3">
+                      {finished ? 'Complete' : total ? `${done} of ${total} lessons complete` : 'Optional module'}
+                    </span>
+                  </span>
+                  <ChevronDown aria-hidden="true" size={14} className="mt-0.5 shrink-0 text-fg-3 group-open/module:rotate-180" />
+                </summary>
+                <ul className="space-y-1 pb-2 pl-8 pr-3">
                   {module.lessons.map((lesson) => (
                     <li key={lesson.id}>
-                      <button
-                        type="button"
-                        aria-current={activeLessonId === lesson.id ? 'step' : undefined}
-                        className="flex min-h-9 w-full items-start justify-between gap-2 rounded-lg px-1.5 py-1.5 text-left text-sm text-fg-2 hover:bg-raised aria-current:bg-accent-soft aria-current:text-accent-text"
-                        onClick={() => onOpenLesson(lesson)}
-                      >
+                      <OutlineLesson active={activeLessonId === lesson.id} onOpen={onOpenLesson ? () => onOpenLesson(lesson) : undefined}>
                         <span className="min-w-0 break-words">
                           {lesson.title}
                           {lesson.optional ? <span className="ml-1 text-xs text-fg-3">Optional</span> : null}
@@ -56,11 +60,11 @@ export function CourseOutlineList({ outline, completedIds = [], activeLessonId, 
                         <span className="shrink-0 text-xs tabular-nums text-fg-3">
                           {complete.has(lesson.id) ? 'Done' : videoMinutes(lesson.endSec - lesson.startSec)}
                         </span>
-                      </button>
+                      </OutlineLesson>
                     </li>
                   ))}
                 </ul>
-              ) : null}
+              </details>
             </li>
           );
         })}
@@ -87,6 +91,16 @@ export function CourseOutlineList({ outline, completedIds = [], activeLessonId, 
   );
 }
 
+function OutlineLesson({ active, onOpen, children }: { active: boolean; onOpen?: () => void; children: ReactNode }) {
+  const row = 'flex min-h-11 w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-sm';
+  return onOpen ? (
+    <button type="button" aria-current={active ? 'step' : undefined} onClick={onOpen}
+      className={row + (active ? ' bg-accent-soft text-accent-text' : ' text-fg-2 hover:bg-raised')}>
+      {children}
+    </button>
+  ) : <div className={row + ' text-fg-2'}>{children}</div>;
+}
+
 export function CourseMeter({ label, max, value }: { label: string; max: number; value: number }) {
   const bounded = Math.min(max, Math.max(0, value));
   return (
@@ -98,7 +112,8 @@ export function CourseMeter({ label, max, value }: { label: string; max: number;
       aria-valuenow={Math.round(bounded)}
       className="mt-2 h-1.5 overflow-hidden rounded-full bg-raised"
     >
-      <div className="h-full rounded-full bg-accent" style={{ width: (max ? 100 * bounded / max : 0) + '%' }} />
+      <div className="h-full rounded-full bg-accent motion-safe:transition-[width] motion-safe:duration-300 motion-safe:ease-calm"
+        style={{ width: (max ? 100 * bounded / max : 0) + '%' }} />
     </div>
   );
 }

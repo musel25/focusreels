@@ -153,6 +153,10 @@ export interface CourseRecord {
   pace: CoursePace;
   day?: CourseDay;
   resume?: { lessonId: string; timeSec: number };
+  title?: string;
+  collection?: string;
+  archived?: boolean;
+  lastStudiedAtIso?: string;
 }
 
 export interface CourseSourceProgress {
@@ -232,6 +236,7 @@ export interface AppState {
 export interface PlayerStateSnapshot {
   isReady: boolean;
   isPlaying: boolean;
+  isBuffering?: boolean;
   currentTimeSec: number;
   durationSec: number;
   playbackRate: number;

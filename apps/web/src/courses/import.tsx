@@ -68,13 +68,13 @@ export function CourseLinkForm({
       <label htmlFor={id} className={FIELD_LABEL}>YouTube video or playlist link</label>
       <div className="flex flex-col gap-2 sm:flex-row">
         <input id={id} name="url" type="url" autoComplete="url" value={url} onChange={(event) => setUrl(event.currentTarget.value)}
-          placeholder="https://www.youtube.com/…" className={FIELD + ' min-w-0'} required />
-        <button className={BTN_PRIMARY + ' shrink-0'} disabled={!url.trim() || busy}>
-          {busy ? 'Starting…' : 'Build course'}
+          placeholder="https://www.youtube.com/…" className={FIELD + ' min-h-11 min-w-0'} required />
+        <button className={BTN_PRIMARY + ' min-h-11 shrink-0'} disabled={!url.trim() || busy}>
+          {busy ? 'Starting…' : showPlaylistChoice ? 'Build from video' : 'Build course'}
         </button>
       </div>
       {showPlaylistChoice ? (
-        <button type="button" className={BTN_GHOST} disabled={busy} onClick={() => onStart(url.trim(), 'playlist')}>
+        <button type="button" className={BTN_GHOST + ' min-h-11'} disabled={busy} onClick={() => onStart(url.trim(), 'playlist')}>
           Use full playlist
         </button>
       ) : null}

@@ -153,18 +153,17 @@ export class YouTubeIFramePlayerAdapter implements PlayerAdapter {
     if (player === null || createsPlayer || this.destroyed) {
       return;
     }
-    if (this.nativeControls) {
-      this.loadedVideoId = videoId;
-      this.playerState = YT_PLAYER_STATE.CUED;
-      this.stopPolling();
-      player.cueVideoById({ videoId, startSeconds: start });
-      return;
-    }
     if (this.loadedVideoId === videoId) {
       this.seekTo(start);
       return;
     }
     this.loadedVideoId = videoId;
+    if (this.nativeControls) {
+      this.stopPolling();
+      this.playerState = YT_PLAYER_STATE.CUED;
+      player.cueVideoById({ videoId, startSeconds: start });
+      return;
+    }
     player.loadVideoById({ videoId, startSeconds: start });
     this.emit();
   }
@@ -175,7 +174,13 @@ export class YouTubeIFramePlayerAdapter implements PlayerAdapter {
     }
     const target = toSafeSeconds(seconds);
     if (this.player && this.isReady) {
+      const preservePause = this.nativeControls && this.playerState !== YT_PLAYER_STATE.PLAYING &&
+        this.playerState !== YT_PLAYER_STATE.BUFFERING;
       this.player.seekTo(target, true);
+      if (this.nativeControls) {
+        if (preservePause) this.player.pauseVideo();
+        this.emit(target);
+      }
     } else {
       this.pendingSeekSec = target;
     }
@@ -382,6 +387,7 @@ export class YouTubeIFramePlayerAdapter implements PlayerAdapter {
     return {
       isReady: this.isReady,
       isPlaying: this.playerState === YT_PLAYER_STATE.PLAYING,
+      ...(this.playerState === YT_PLAYER_STATE.BUFFERING && { isBuffering: true }),
       currentTimeSec: currentTimeOverride ?? this.getCurrentTime(),
       durationSec: this.getDuration(),
       playbackRate: ready && this.player ? this.player.getPlaybackRate() : this.desiredRate,

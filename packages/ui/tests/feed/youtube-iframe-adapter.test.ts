@@ -11,6 +11,7 @@ interface FakeOptions {
 
 const PLAYING = 1;
 const PAUSED = 2;
+const BUFFERING = 3;
 
 /** Minimal stand-in for YT.Player that records calls. */
 class FakePlayer {
@@ -18,6 +19,7 @@ class FakePlayer {
 
   readonly calls: string[] = [];
   readonly loads: Array<{ videoId: string; startSeconds?: number }> = [];
+  readonly cues: Array<{ videoId: string; startSeconds?: number }> = [];
   readonly seeks: number[] = [];
   time = 0;
   rate = 1;
@@ -35,6 +37,10 @@ class FakePlayer {
     this.calls.push('loadVideoById');
     this.loads.push(options);
   }
+  cueVideoById(options: { videoId: string; startSeconds?: number }) {
+    this.calls.push('cueVideoById');
+    this.cues.push(options);
+  }
   seekTo(seconds: number) {
     this.calls.push('seekTo');
     this.seeks.push(seconds);
@@ -42,11 +48,14 @@ class FakePlayer {
   }
   playVideo() {
     this.calls.push('playVideo');
-    this.options.events?.onStateChange?.({ data: PLAYING });
+    this.reportState(PLAYING);
   }
   pauseVideo() {
     this.calls.push('pauseVideo');
-    this.options.events?.onStateChange?.({ data: PAUSED });
+    this.reportState(PAUSED);
+  }
+  reportState(state: number) {
+    this.options.events?.onStateChange?.({ data: state });
   }
   setPlaybackRate(rate: number) {
     this.rate = rate;
@@ -116,6 +125,54 @@ describe('YouTubeIFramePlayerAdapter', () => {
 
     expect(FakePlayer.instances).toHaveLength(1);
     expect(FakePlayer.instances[0]?.loads).toEqual([{ videoId: 'zyxwvutsrqp', startSeconds: 5 }]);
+    adapter.destroy();
+  });
+
+  it('keeps a paused course seek paused and emits the requested position', async () => {
+    const adapter = new YouTubeIFramePlayerAdapter(container, { nativeControls: true });
+    const listener = vi.fn<(snapshot: PlayerStateSnapshot) => void>();
+    adapter.onStateChange(listener);
+    await adapter.loadVideo('abcdefghijk', 0);
+    const player = FakePlayer.instances[0]!;
+
+    adapter.seekTo(80.5);
+
+    expect(player.seeks).toEqual([80.5]);
+    expect(player.calls).not.toContain('playVideo');
+    expect(listener).toHaveBeenLastCalledWith(expect.objectContaining({ currentTimeSec: 80.5, isPlaying: false }));
+    adapter.destroy();
+  });
+
+  it('seeks within one course video and cues a different video', async () => {
+    const adapter = new YouTubeIFramePlayerAdapter(container, { nativeControls: true });
+    await adapter.loadVideo('abcdefghijk', 0);
+    const player = FakePlayer.instances[0]!;
+    adapter.play();
+    await adapter.loadVideo('abcdefghijk', 55);
+    expect(player.seeks).toEqual([55]);
+    expect(player.cues).toEqual([]);
+    expect(player.calls).not.toContain('pauseVideo');
+    await adapter.loadVideo('zyxwvutsrqp', 5);
+    expect(player.cues).toEqual([{ videoId: 'zyxwvutsrqp', startSeconds: 5 }]);
+    expect(FakePlayer.instances).toHaveLength(1);
+    adapter.destroy();
+  });
+
+  it('does not pause a second seek while the first one buffers', async () => {
+    const adapter = new YouTubeIFramePlayerAdapter(container, { nativeControls: true });
+    const listener = vi.fn<(snapshot: PlayerStateSnapshot) => void>();
+    adapter.onStateChange(listener);
+    await adapter.loadVideo('abcdefghijk', 0);
+    const player = FakePlayer.instances[0]!;
+    adapter.play();
+    adapter.seekTo(5);
+    player.reportState(BUFFERING);
+
+    adapter.seekTo(10);
+
+    expect(player.seeks).toEqual([5, 10]);
+    expect(player.calls).not.toContain('pauseVideo');
+    expect(listener).toHaveBeenLastCalledWith(expect.objectContaining({ currentTimeSec: 10, isPlaying: false, isBuffering: true }));
     adapter.destroy();
   });
 

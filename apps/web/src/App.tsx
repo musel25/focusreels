@@ -92,14 +92,27 @@ export interface AppProps {
   todayIsoOverride?: string;
 }
 
-type View = 'courses' | 'watch' | 'plan' | 'library';
+type View = 'courses' | 'course-plan' | 'watch' | 'plan' | 'library';
 
-const VIEW_TABS: ReadonlyArray<{ value: View; label: string }> = [
-  { value: 'courses', label: 'Courses' },
+const COURSE_TABS: ReadonlyArray<{ value: View; label: string }> = [
+  { value: 'courses', label: 'Library' },
+  { value: 'course-plan', label: 'Plan' }
+];
+
+const REEL_TABS: ReadonlyArray<{ value: View; label: string }> = [
   { value: 'watch', label: 'Watch' },
   { value: 'plan', label: 'Plan' },
   { value: 'library', label: 'Library' }
 ];
+
+function isCourseView(view: View): boolean {
+  return view === 'courses' || view === 'course-plan';
+}
+
+function initialView(): View {
+  return typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('view') === 'reels'
+    ? 'watch' : 'courses';
+}
 
 const PREVIEW_DEBOUNCE_MS = 350;
 const MAX_PREVIEW_CACHE = 20;
@@ -178,7 +191,7 @@ export function App(props: AppProps = {}) {
   const stateRef = useRef<AppState>(state);
   const [hydrated, setHydrated] = useState(false);
   const [cuesByVideo, setCuesByVideo] = useState<Record<string, TranscriptCue[]>>({});
-  const [view, setView] = useState<View>('courses');
+  const [view, setView] = useState<View>(initialView);
   const [celebration, setCelebration] = useState<Celebration | null>(null);
   const [playback, setPlayback] = useState<PlaybackPoint | null>(null);
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
@@ -211,9 +224,6 @@ export function App(props: AppProps = {}) {
         setHydrated(true);
 
         const activeId = loaded.activeVideoId;
-        if (activeId && !loaded.courseState?.activeCourseId) {
-          setView((current) => current === 'courses' ? 'watch' : current);
-        }
         if (activeId) {
           const cachedCues = await loadTranscriptCache(storage, activeId);
           if (!cancelled && cachedCues.length > 0 && Object.hasOwn(stateRef.current.tutorials, activeId)) {
@@ -309,6 +319,13 @@ export function App(props: AppProps = {}) {
   );
 
   function selectView(nextView: View): void {
+    if (isCourseView(view) !== isCourseView(nextView)) {
+      const location = new URL(window.location.href);
+      if (isCourseView(nextView)) location.searchParams.delete('view');
+      else location.searchParams.set('view', 'reels');
+      window.history.replaceState(null, '', location);
+      setCelebration(null);
+    }
     setView(nextView);
     if (nextView !== 'watch') {
       setBookmarksOpen(false);
@@ -822,6 +839,8 @@ export function App(props: AppProps = {}) {
     view === 'watch'
       ? 'mx-auto w-full max-w-[1680px] px-2 sm:px-4'
       : 'mx-auto w-full max-w-6xl px-4';
+  const courseView = isCourseView(view);
+  const tabs = courseView ? COURSE_TABS : REEL_TABS;
 
   function renderWatch() {
     if (!tutorial) {
@@ -1000,13 +1019,13 @@ export function App(props: AppProps = {}) {
     <div className="min-h-screen bg-canvas text-fg">
       <header className="sticky top-0 z-30 border-b border-line bg-overlay backdrop-blur-md">
         <div
-          className={`${shellContainerClass} flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-1.5 py-1.5`}
+          className={`${shellContainerClass} flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-1.5 py-1.5`}
         >
           <div className="flex min-w-0 items-center gap-2.5">
             <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-accent" />
             <h1 className="shrink-0 text-base font-bold tracking-tight text-fg">FocusReels</h1>
             <p className="max-w-[11rem] truncate text-xs text-fg-3 sm:max-w-xs" aria-live="polite">
-              {view === 'courses' ? null : tutorial ? tutorial.metadata.title : 'No tutorial selected'}
+              {courseView ? null : tutorial ? tutorial.metadata.title : 'Classic reels'}
             </p>
           </div>
 
@@ -1015,7 +1034,7 @@ export function App(props: AppProps = {}) {
               role="tablist"
               className="flex w-full items-center gap-0.5 rounded-full border border-line bg-sunken p-0.5 sm:w-auto"
             >
-              {VIEW_TABS.map((item, index) => (
+              {tabs.map((item, index) => (
                 <button
                   key={item.value}
                   ref={(node) => {
@@ -1031,24 +1050,24 @@ export function App(props: AppProps = {}) {
                   onKeyDown={(event) => {
                     let nextIndex: number | null = null;
                     if (event.key === 'ArrowRight') {
-                      nextIndex = (index + 1) % VIEW_TABS.length;
+                      nextIndex = (index + 1) % tabs.length;
                     } else if (event.key === 'ArrowLeft') {
-                      nextIndex = (index - 1 + VIEW_TABS.length) % VIEW_TABS.length;
+                      nextIndex = (index - 1 + tabs.length) % tabs.length;
                     } else if (event.key === 'Home') {
                       nextIndex = 0;
                     } else if (event.key === 'End') {
-                      nextIndex = VIEW_TABS.length - 1;
+                      nextIndex = tabs.length - 1;
                     }
                     if (nextIndex !== null) {
                       event.preventDefault();
-                      const nextTab = VIEW_TABS[nextIndex];
+                      const nextTab = tabs[nextIndex];
                       if (nextTab) {
                         selectView(nextTab.value);
                         tabRefs.current[nextIndex]?.focus();
                       }
                     }
                   }}
-                  className={`h-8 flex-1 rounded-full px-3.5 text-xs font-medium transition-colors duration-150 sm:flex-none ${
+                  className={`${courseView ? 'h-10 text-sm' : 'h-8 text-xs'} flex-1 rounded-full px-3.5 font-medium transition-colors duration-150 sm:flex-none ${
                     view === item.value
                       ? 'bg-raised text-fg'
                       : 'text-fg-3 hover:text-fg-2'
@@ -1060,20 +1079,29 @@ export function App(props: AppProps = {}) {
             </div>
           </nav>
 
-          <div className="order-2 flex shrink-0 items-center gap-1 sm:order-3">
-            <button type="button" className={BTN_GHOST} onClick={loadDemo}>
-              Load Demo
-            </button>
-            <button type="button" className={BTN_GHOST} onClick={() => setAiSettingsOpen(true)}>
-              AI Settings
-            </button>
-          </div>
+          {courseView ? (
+            <details className="relative order-2 shrink-0 sm:order-3">
+              <summary className={BTN_GHOST.replace('h-8', 'min-h-11') + ' cursor-pointer list-none'}>More options</summary>
+              <div className="absolute right-0 top-full z-10 mt-1 min-w-40 rounded-lg border border-line-strong bg-raised p-1 shadow-float">
+                <button className={BTN_GHOST.replace('h-8', 'min-h-11') + ' w-full justify-start'} type="button"
+                  onClick={() => selectView('watch')}>Classic reels</button>
+              </div>
+            </details>
+          ) : (
+            <div className="order-2 flex shrink-0 flex-wrap items-center gap-1 sm:order-3">
+              <button type="button" className={BTN_GHOST} onClick={() => selectView('courses')}>Back to courses</button>
+              <button type="button" className={BTN_GHOST} onClick={loadDemo}>Load Demo</button>
+              <button type="button" className={BTN_GHOST} onClick={() => setAiSettingsOpen(true)}>AI Settings</button>
+            </div>
+          )}
         </div>
       </header>
 
       <main className={`${shellContainerClass} ${view === 'watch' ? 'py-2' : 'py-6'}`}>
         <div role="tabpanel" id="panel-main" aria-labelledby={`tab-${view}`}>
-          {view === 'courses' && hydrated ? <CourseWorkspace state={state} onChange={updateState}
+          {courseView && hydrated ? <CourseWorkspace state={state} onChange={updateState}
+            section={view === 'courses' ? 'library' : 'plan'}
+            onSectionChange={(section) => selectView(section === 'library' ? 'courses' : 'course-plan')}
             fetchImpl={fetchImpl} todayIsoOverride={todayIsoOverride}
             createPlayer={props.createPlayer ?? defaultCoursePlayer} /> : null}
           {view === 'watch' ? renderWatch() : null}
