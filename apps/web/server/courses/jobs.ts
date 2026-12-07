@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { access, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import type {
-  CourseFrame, CourseImportJob, CourseOutline, CourseUnavailable, CourseVisualInput, TranscriptCue, VideoMetadata
+import {
+  MAX_COURSE_FRAMES, type CourseFrame, type CourseImportJob, type CourseOutline, type CourseUnavailable,
+  type CourseVisualInput, type TranscriptCue, type VideoMetadata
 } from '@focusreels/core';
 
 import { claimJob, fileError } from './claims';
@@ -14,6 +15,7 @@ import {
   createSourceReader, sourceVideoUrl, UnavailableSourceError, YOUTUBE_PAGE_SIZE,
   type CourseSource, type PlaylistEntry
 } from './sources';
+import type { LoadCourseStoryboard } from './youtube-storyboard';
 
 interface VideoWork extends PlaylistEntry {
   metadata?: VideoMetadata;
@@ -150,6 +152,8 @@ export function publicJob(record: CourseJobRecord): CourseImportJob {
     record.entries.find((entry) => entry.metadata)?.metadata?.title ?? unavailable[0]?.title;
   let outline: CourseOutline | undefined;
   if (videos.length || unavailable.length) {
+    const supplied = record.visualFramesSupplied ??
+      results.reduce((count, result) => count + (result.storyboardFramesSupplied ?? 0), 0);
     outline = {
       title: title ?? 'YouTube course',
       videos,
@@ -157,9 +161,9 @@ export function publicJob(record: CourseJobRecord): CourseImportJob {
       unavailable,
       duplicateCount: record.duplicateCount,
       basic: results.some(result => result.basic),
-      ...(record.visualFramesSupplied && {
+      ...(supplied > 0 && {
         visualEvidence: {
-          supplied: record.visualFramesSupplied,
+          supplied,
           used: results.reduce((count, result) => count + (result.visualFramesUsed ?? 0), 0)
         }
       })
@@ -236,7 +240,8 @@ async function studyVideo(
   reader: SourceReader,
   analyze: CourseAnalyzer | undefined,
   save: () => Promise<void>,
-  frames?: readonly CourseFrame[]
+  frames?: readonly CourseFrame[],
+  loadStoryboard?: LoadCourseStoryboard
 ) {
   const video = entry.metadata;
   if (!video || (entry.completed && !entry.windows)) return;
@@ -247,10 +252,21 @@ async function studyVideo(
   }
   record.job.stage = 'analysis';
   const results = entry.windows ??= [];
-  const windows = planWindows(video, entry.cues);
+  const windows = planWindows(video, entry.cues).slice(results.length);
   await save();
-  for (const window of windows.slice(results.length)) {
-    results.push(await analyzeWindow(video, window, entry.cues, record.useBasic ? undefined : analyze, frames));
+  let previewBudget = MAX_COURSE_FRAMES -
+    results.reduce((count, result) => count + (result.storyboardFramesSupplied ?? 0), 0);
+  const sample = previewBudget > 0 && windows.length > 0 ? await loadStoryboard?.(video) : undefined;
+  for (const [index, window] of windows.entries()) {
+    const limit = Math.min(8, Math.ceil(previewBudget / (windows.length - index)));
+    const stills = sample && limit > 0 ? await sample(window, limit) : [];
+    const result = await analyzeWindow(video, window, entry.cues, record.useBasic ? undefined : analyze,
+      frames ?? stills);
+    if (stills.length > 0) {
+      result.storyboardFramesSupplied = stills.length;
+      previewBudget -= stills.length;
+    }
+    results.push(result);
     await save();
   }
   entry.completed = results;
@@ -290,7 +306,8 @@ export async function runImport(
   reader: SourceReader,
   analyze: CourseAnalyzer | undefined,
   save: () => Promise<void>,
-  visualContext?: CourseVisualInput
+  visualContext?: CourseVisualInput,
+  loadStoryboard?: LoadCourseStoryboard
 ) {
   record.job.status = 'running';
   if (record.visualFramesSupplied && !visualContext && !record.useBasic) {
@@ -311,7 +328,9 @@ export async function runImport(
       if (visualContext && entry.metadata && !sameDuration) {
         record.job.message = 'The local video duration differs from the linked video. The outline uses captions and chapters.';
       }
-      await studyVideo(entry, record, reader, analyze, save, sameDuration ? visualContext.frames : undefined);
+      const useStoryboard = analyze && 'videoId' in record.source && !record.useBasic && !record.visualFramesSupplied;
+      await studyVideo(entry, record, reader, analyze, save, sameDuration ? visualContext.frames : undefined,
+        useStoryboard ? loadStoryboard : undefined);
     }
     if (!record.entries.some(entry => entry.completed)) {
       const single = 'videoId' in record.source;
