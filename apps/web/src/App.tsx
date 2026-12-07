@@ -2,11 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   addStepBookmark,
   computeStreak,
+  courseCoverage,
   createInitialState,
   createMemoryStorageAdapter,
   createStudyPlan,
   createWebLocalStorageAdapter,
   getTutorialProgressStats,
+  getCourseBookmarks,
+  isReelComplete,
   loadAppState,
   loadTranscriptCache,
   markReelCompleted,
@@ -21,6 +24,7 @@ import {
   setActiveVideo,
   toDateIso,
   unmarkReelCompleted,
+  updateCourseCredit,
   updateAppSettings,
   updatePlaybackPosition,
   updateTutorialSettings,
@@ -62,6 +66,7 @@ import {
 } from '@focusreels/ui';
 import { analyzeVideoWithApi, fetchVideoFromApi, type FetchedVideo } from './api.js';
 import { createDemoTutorial } from './demo.js';
+import { CourseWorkspace } from './courses/CourseWorkspace.js';
 import {
   buildImportedTutorial,
   carryOverProgress,
@@ -87,9 +92,10 @@ export interface AppProps {
   todayIsoOverride?: string;
 }
 
-type View = 'watch' | 'plan' | 'library';
+type View = 'courses' | 'watch' | 'plan' | 'library';
 
 const VIEW_TABS: ReadonlyArray<{ value: View; label: string }> = [
+  { value: 'courses', label: 'Courses' },
   { value: 'watch', label: 'Watch' },
   { value: 'plan', label: 'Plan' },
   { value: 'library', label: 'Library' }
@@ -132,9 +138,25 @@ function defaultCreatePlayer(): (container: HTMLElement) => PlayerAdapter {
   return (container) => new YouTubeIFramePlayerAdapter(container);
 }
 
+function defaultCoursePlayer(container: HTMLElement, onError: () => void): PlayerAdapter {
+  return usesMockPlayer() ? createMockPlayerAdapter()
+    : new YouTubeIFramePlayerAdapter(container, { nativeControls: true, onError });
+}
+
 function tutorialOf(state: AppState): TutorialRecord | undefined {
   const videoId = state.activeVideoId;
   return videoId !== null && Object.hasOwn(state.tutorials, videoId) ? state.tutorials[videoId] : undefined;
+}
+
+function withCourseProgress(state: AppState, tutorial: TutorialRecord): TutorialRecord {
+  const id = tutorial.metadata.videoId;
+  if (!state.courseState?.sources[id]) return tutorial;
+  const coverage = courseCoverage(state, id);
+  const completed = new Set(tutorial.completedReelIds);
+  for (const reel of tutorial.reels) {
+    if (isReelComplete(coverage, reel)) completed.add(reel.id);
+  }
+  return { ...tutorial, completedReelIds: [...completed], bookmarks: getCourseBookmarks(state, id) };
 }
 
 /** Feed index for a reel that the watch mode hides: the next visible reel. */
@@ -156,7 +178,7 @@ export function App(props: AppProps = {}) {
   const stateRef = useRef<AppState>(state);
   const [hydrated, setHydrated] = useState(false);
   const [cuesByVideo, setCuesByVideo] = useState<Record<string, TranscriptCue[]>>({});
-  const [view, setView] = useState<View>('watch');
+  const [view, setView] = useState<View>('courses');
   const [celebration, setCelebration] = useState<Celebration | null>(null);
   const [playback, setPlayback] = useState<PlaybackPoint | null>(null);
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
@@ -189,6 +211,9 @@ export function App(props: AppProps = {}) {
         setHydrated(true);
 
         const activeId = loaded.activeVideoId;
+        if (activeId && !loaded.courseState?.activeCourseId) {
+          setView((current) => current === 'courses' ? 'watch' : current);
+        }
         if (activeId) {
           const cachedCues = await loadTranscriptCache(storage, activeId);
           if (!cancelled && cachedCues.length > 0 && Object.hasOwn(stateRef.current.tutorials, activeId)) {
@@ -299,11 +324,22 @@ export function App(props: AppProps = {}) {
     setState(next);
   }
 
+  const updateState = useCallback((update: (current: AppState) => AppState) => {
+    const next = update(stateRef.current);
+    if (next !== stateRef.current) {
+      stateRef.current = next;
+      setState(next);
+      // Course checkpoints can arrive while the browser is closing the page.
+      if (hydrated) void saveAppState(storage, next).catch(() => undefined);
+    }
+  }, [hydrated, storage]);
+
   // ---------------------------------------------------------------------------
   // Derived values for the current render
   // ---------------------------------------------------------------------------
 
-  const tutorial = tutorialOf(state);
+  const storedTutorial = tutorialOf(state);
+  const tutorial = storedTutorial ? withCourseProgress(state, storedTutorial) : undefined;
   const visibleReels = tutorial ? visibleReelsOf(tutorial.reels, tutorial.watchMode) : [];
   const storedFullIndex = tutorial ? clampIndex(tutorial.currentReelIndex, tutorial.reels.length) : 0;
   const visibleIndex = tutorial ? visibleIndexOf(tutorial.reels, tutorial.watchMode, storedFullIndex) : 0;
@@ -354,6 +390,8 @@ export function App(props: AppProps = {}) {
     if (!active || !active.reels.some((candidate) => candidate.id === reel.id)) {
       return;
     }
+    if (stateRef.current.courseState?.sources[active.metadata.videoId] &&
+        isReelComplete(courseCoverage(current, active.metadata.videoId), reel)) return;
     const result = markReelCompleted(
       current,
       active.metadata.videoId,
@@ -387,6 +425,11 @@ export function App(props: AppProps = {}) {
     }
     if (active.completedReelIds.includes(reel.id)) {
       commit(unmarkReelCompleted(current, active.metadata.videoId, reel.id));
+      return;
+    }
+    const courseSource = current.courseState?.sources[active.metadata.videoId];
+    if (courseSource && isReelComplete(courseCoverage(current, active.metadata.videoId), reel)) {
+      commit(updateCourseCredit(current, active.metadata.videoId, reel, 'undo'));
       return;
     }
     completeReel(reel);
@@ -438,7 +481,16 @@ export function App(props: AppProps = {}) {
     if (!active) {
       return;
     }
-    commit(removeStepBookmark(current, active.metadata.videoId, bookmarkId));
+    const videoId = active.metadata.videoId;
+    const library = current.courseState;
+    const source = library?.sources[videoId];
+    if (library && source?.bookmarks.some((bookmark) => bookmark.id === bookmarkId)) {
+      commit({ ...current, courseState: { ...library, sources: { ...library.sources, [videoId]: {
+        ...source, bookmarks: source.bookmarks.filter((bookmark) => bookmark.id !== bookmarkId)
+      } } } });
+    } else {
+      commit(removeStepBookmark(current, videoId, bookmarkId));
+    }
   }
 
   function changeWatchMode(mode: WatchMode): void {
@@ -798,6 +850,12 @@ export function App(props: AppProps = {}) {
     }
 
     const stats = getTutorialProgressStats(tutorial);
+    const videoId = tutorial.metadata.videoId;
+    const manualCourseCredit = state.courseState?.sources[videoId]?.manual.some(
+      (range) => range.startSec === activeReel.startSec && range.endSec === activeReel.endSec
+    );
+    const playedInCourse = tutorial.completedReelIds.includes(activeReel.id) &&
+      !storedTutorial?.completedReelIds.includes(activeReel.id) && !manualCourseCredit;
     return (
       <div className="mx-auto flex w-full min-w-0 flex-col gap-2 overflow-x-clip">
         <ProgressHud
@@ -828,7 +886,7 @@ export function App(props: AppProps = {}) {
           createPlayer={createPlayer}
           onSelectReel={selectVisibleReel}
           onCompleteReel={completeReel}
-          onToggleComplete={toggleReelDone}
+          onToggleComplete={playedInCourse ? undefined : toggleReelDone}
           onBookmarkReel={addBookmarkFromFeed}
           onTimeUpdate={handleTimeUpdate}
           onUpdateFillerPanel={updateFiller}
@@ -929,7 +987,7 @@ export function App(props: AppProps = {}) {
           onImport={importVideo}
         />
         <TutorialLibrary
-          tutorials={Object.values(state.tutorials)}
+          tutorials={Object.values(state.tutorials).map((record) => withCourseProgress(state, record))}
           activeVideoId={state.activeVideoId}
           onSelectTutorial={openTutorial}
           onDeleteTutorial={deleteTutorial}
@@ -948,7 +1006,7 @@ export function App(props: AppProps = {}) {
             <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-accent" />
             <h1 className="shrink-0 text-base font-bold tracking-tight text-fg">FocusReels</h1>
             <p className="max-w-[11rem] truncate text-xs text-fg-3 sm:max-w-xs" aria-live="polite">
-              {tutorial ? tutorial.metadata.title : 'No tutorial selected'}
+              {view === 'courses' ? null : tutorial ? tutorial.metadata.title : 'No tutorial selected'}
             </p>
           </div>
 
@@ -1015,6 +1073,9 @@ export function App(props: AppProps = {}) {
 
       <main className={`${shellContainerClass} ${view === 'watch' ? 'py-2' : 'py-6'}`}>
         <div role="tabpanel" id="panel-main" aria-labelledby={`tab-${view}`}>
+          {view === 'courses' && hydrated ? <CourseWorkspace state={state} onChange={updateState}
+            fetchImpl={fetchImpl} todayIsoOverride={todayIsoOverride}
+            createPlayer={props.createPlayer ?? defaultCoursePlayer} /> : null}
           {view === 'watch' ? renderWatch() : null}
           {view === 'plan' ? renderPlan() : null}
           {view === 'library' ? renderLibrary() : null}

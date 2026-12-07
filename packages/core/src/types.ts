@@ -97,6 +97,77 @@ export interface StepBookmark {
   createdAtIso: string;
 }
 
+export interface CourseLesson extends TimeRange {
+  id: string;
+  videoId: string;
+  title: string;
+  summary?: string;
+  optional?: boolean;
+}
+
+export interface CourseModule {
+  id: string;
+  title: string;
+  lessons: CourseLesson[];
+}
+
+export interface CourseUnavailable {
+  videoId?: string;
+  title: string;
+  reason: string;
+  url?: string;
+}
+
+export interface CourseOutline {
+  title: string;
+  videos: VideoMetadata[];
+  modules: CourseModule[];
+  unavailable: CourseUnavailable[];
+  duplicateCount: number;
+  basic: boolean;
+}
+
+export interface CourseImportJob {
+  id: string;
+  status: 'queued' | 'running' | 'paused' | 'ready' | 'failed';
+  stage: string;
+  processed: number;
+  total: number;
+  outline?: CourseOutline;
+  message?: string;
+  reason?: 'needs-sign-in' | 'rate-limited' | 'provider-error';
+  retryAt?: string;
+}
+
+export type CoursePace = { mode: 'date'; finishDateIso: string } | { mode: 'daily'; minutesPerDay: number };
+
+export interface CourseDay {
+  dateIso: string;
+  assignments: (TimeRange & { lessonId: string; videoId: string })[];
+  targetSec: number;
+}
+
+export interface CourseRecord {
+  id: string;
+  outline: CourseOutline;
+  pace: CoursePace;
+  day?: CourseDay;
+  resume?: { lessonId: string; timeSec: number };
+}
+
+export interface CourseSourceProgress {
+  played: TimeRange[];
+  manual: TimeRange[];
+  bookmarks: StepBookmark[];
+}
+
+export interface CourseState {
+  records: Record<string, CourseRecord>;
+  sources: Record<string, CourseSourceProgress>;
+  pendingJobIds: string[];
+  activeCourseId: string | null;
+}
+
 export interface DailyActivity {
   dateIso: string;
   reelsCompleted: number;
@@ -155,6 +226,7 @@ export interface AppState {
   activityLog: Record<string, DailyActivity>;
   xp: number;
   settings: AppSettings;
+  courseState?: CourseState;
 }
 
 export interface PlayerStateSnapshot {

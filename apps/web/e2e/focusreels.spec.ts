@@ -257,7 +257,7 @@ async function expectInsideViewport(page: Page, locator: Locator): Promise<void>
 test.describe('Journey 1: demo tutorial and reels flow', () => {
   test('loads the demo, completes a daily goal, and dismisses the celebration', async ({ page }) => {
     await openApp(page);
-    await expect(page.getByRole('heading', { name: 'Nothing to watch yet', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Create a course', exact: true })).toBeVisible();
 
     await loadDemo(page);
 

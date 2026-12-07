@@ -11,6 +11,7 @@ Environment=HOST=127.0.0.1
 Environment=PORT=8787
 EnvironmentFile=-/etc/focusreels-api/env
 DynamicUser=yes
+StateDirectory=focusreels-api
 UMask=0077
 PrivateTmp=yes
 PrivateDevices=yes

@@ -1,9 +1,11 @@
 # FocusReels
 
-ADHD-friendly web app that turns long YouTube tutorials into scrollable short reels with daily study plans and AI filler filtering.
+FocusReels turns a YouTube video or playlist into a course with lessons, daily study plans, and saved progress. The Watch tab also supports short reels for imported tutorials.
 
 ## Key Features
 
+- **Courses:** Build modules and timestamped lessons automatically. Choose a finish date or minutes per day. Resume a lesson where you left it.
+- **Daily progress:** See the work planned for today and stop when it is complete. Finished lessons stay complete when you change pace.
 - **Virtual Short Reels:** Splits any long YouTube video into sequential short segments without downloading or re-encoding files.
 - **Instant Reel Switching:** Reuses one persistent video player (`seekTo`) for fast vertical scroll-snap navigation.
 - **Three-Level Progress:** Tracks the current reel, today's daily goal, and full tutorial completion.
@@ -25,6 +27,20 @@ ADHD-friendly web app that turns long YouTube tutorials into scrollable short re
 npm install
 npm run dev
 ```
+
+### Course imports on your computer
+
+Open **Courses** and paste a YouTube link. Configure `YOUTUBE_DATA_API_KEY` on the backend to import playlists. When FocusReels cannot get captions, it uses chapters or makes a basic outline from the video duration.
+
+To use your ChatGPT plan for course splitting, start FocusReels on its default local address.
+
+```bash
+FOCUSREELS_COURSE_AI_PROVIDER=chatgpt npm run dev
+```
+
+Open `http://localhost:5173`. Expand **ChatGPT connection** and select **Continue with ChatGPT**. Complete the sign-in in your browser. FocusReels uses the connected plan for eligible requests. The backend stores the session and import jobs under `~/.local/state/focusreels` by default. Set `FOCUSREELS_STATE_DIR` to use a different location. [ChatGPT plan usage](https://developers.openai.com/siwc/token-sharing-open-source)
+
+For an API provider or Ollama, set `FOCUSREELS_COURSE_AI_PROVIDER` to `gemini`, `openai-compatible`, or `ollama`. Set `GEMINI_API_KEY` or `OPENAI_API_KEY` for the corresponding API. For Ollama, set `FOCUSREELS_COURSE_AI_MODEL` to a model installed on the server. Keep hosted AI endpoints behind access controls before adding a provider key. [Deployment setup](docs/deployment.md)
 
 ## Checks
 

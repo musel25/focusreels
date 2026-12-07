@@ -69,16 +69,16 @@ async function completeReels(user: ReturnType<typeof userEvent.setup>, count: nu
 }
 
 describe('FocusReels app integration', () => {
-  it('starts with an empty Watch view and loads the demo in one click', async () => {
+  it('starts with course import and loads the demo in one click', async () => {
     const user = userEvent.setup();
     renderApp();
 
-    expect(await screen.findByRole('heading', { name: 'Nothing to watch yet' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Create a course' })).toBeInTheDocument();
 
     await loadDemo(user);
 
     expect(screen.getByText(DEMO_TITLE)).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Nothing to watch yet' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Create a course' })).not.toBeInTheDocument();
   });
 
   it('switches between the Watch, Plan and Library tabs', async () => {

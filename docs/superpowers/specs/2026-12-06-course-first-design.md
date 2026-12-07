@@ -1,6 +1,6 @@
 # FocusReels course design
 
-Proposed for review, December 6, 2026.
+Approved for implementation after independent critique, December 6, 2026.
 
 ## Goal
 
@@ -22,9 +22,9 @@ Configure a YouTube Data API key on the backend for public and unlisted playlist
 
 ## Split quality
 
-- Split each video into lessons first. Use caption cues and chapter boundaries as anchors. Give the model context on both sides of a processing window so a demonstration can continue across the window. Prefer a complete explanation or procedure to a fixed lesson length. Keep examples with the concepts they explain.
+- Split each video into lessons first. Use caption cues and chapter boundaries as anchors. Give the model context on both sides of its part of the transcript. Aim for 5 to 12 minutes per lesson. Split a lesson over 20 minutes at a natural break where possible. Keep examples with the concepts they explain.
 - Group consecutive lessons into modules with a clear learning goal. A long playlist video can produce several modules. A module can include lessons from adjacent videos when they share a goal. Keep source order and give every lesson a source video and time range. Use one lesson set for exact repeated videos, and disclose those repeats in the outline.
-- Keep clear sponsor breaks optional and keep uncertain material in the required outline. Retain the source ranges so learners can review any part of the video. Validate the model's proposed boundaries against source timestamps. Reject invalid ranges, unexplained gaps, and duplicate coverage. Use chapter or time-range coverage for sections that fail validation.
+- Keep clear sponsor breaks optional and keep uncertain material in the required outline. Required and optional lessons together cover the full source timeline in order. Validate the model's anchors and join the lesson end to the next lesson start. Include silent demonstrations, the introduction, and the tail after the last cue. Use chapter or time-range coverage for sections that fail validation.
 - Process a multi-hour video or playlist in smaller jobs that can resume. Save valid work per video. Keep it when the tab closes or the backend restarts. Retry a failed video or analysis window without discarding the rest of the result.
 
 ## Pace
@@ -36,21 +36,21 @@ Configure a YouTube Data API key on the backend for public and unlisted playlist
 
 Use local calendar days, including today. Estimate the remaining required video time at 1× speed. Show the named lessons in each day's plan. End at whole lessons where the pace allows. A lesson that extends past the day's budget can continue from the saved position the next day.
 
-Keep today's target stable as the learner works. Count each required source range once for this course. When the learner misses a day, plan from the work that remains. With 90 min left and six days available, the plan starts at 15 min/day. After one missed day, show the choice to keep the date at about 18 min/day or keep 15 min/day and finish a day later. If the date passes, offer a new date and keep the next lesson ready.
+Save today's assignments and target when the learner opens the course. Keep them stable until the next local day or a plan change. Count each required source range once. In date mode, keep the selected deadline and show the revised pace after a missed day. In minutes mode, keep the daily budget and update the forecast. With 90 min left and six days available, the plan starts at 15 min/day. After one missed day, keeping the date takes about 18 min/day. Keeping 15 min/day moves the finish one day. Show both choices. Offer **Keep going** after today's goal so extra work can reduce future study.
 
 ## Course and lesson screens
 
 - **Course overview.** Put today's study and one named action first, such as **Resume Join two tables**. Show the saved position or estimated time to finish that lesson. Show course progress as `2 of 5 modules complete` and `47 min left at 1×`. Put the outline beside the study panel on desktop and below it in a collapsible section on mobile.
-- **Watch.** Show the course, module, lesson title, and one player. Give the learner access to captions, speed, and bookmarks. Save the source video and position during playback and when the learner pauses or leaves. Reopen at the saved position with the player paused.
+- **Watch.** Show the course, module, lesson title, and one study player. Use quiet inline completion feedback. Leave the gameplay video, Smart Speed, Essential mode, XP, and streaks out of the course screens. Give the learner access to captions, speed, and bookmarks. Save the source video and position during playback and when the learner pauses or leaves. Reopen at the saved position with the player paused.
 - **Completion.** Pause at a lesson boundary. Show what the learner finished and offer the next lesson with its length. At a module boundary, name what the module covered and offer a short optional recall question grounded in its lessons. At the end of today's plan, lead with **Done for today**. On the final required lesson, show **Course complete** and offer **Review outline**.
 - **Accessibility.** Keep the existing graphite and sage palette. Use text and checkmarks for status. Keep focus visible. Announce each completion once to assistive technology. Respect reduced motion and use a consistent order for keyboard and touch controls. [W3C cognitive accessibility guidance](https://www.w3.org/TR/coga-usable/)
 
-Use source-time coverage to credit actual playback. Seeking to a lesson's end leaves skipped content incomplete. **Mark done** gives completion credit for material the learner already knows. **Undo** removes that manual credit and keeps actual playback credit. Share completion credit and bookmarks by source video across tutorials and courses. Keep each course's plan and resume position independent. If activity elsewhere covers a lesson in today's plan, mark that lesson complete without recording a second viewing. Track required lesson completion for each module and required module completion for the course.
+Use continuous source-time coverage to credit playback. Allow only a short tolerance for player sampling at the ends of a lesson. Seeking to the end leaves skipped content incomplete. **Mark done** gives completion credit for material the learner already knows. **Undo** removes that manual credit and keeps actual playback credit. Read prior tutorial spans as legacy completion credit. Store course records and new playback credit alongside existing browser records. Share credit and bookmarks by source video. Keep each course's plan and resume position independent. The first release stores progress in the browser where the learner studies.
 
 ## AI setup
 
-- **Personal use.** Use the official **Sign in with ChatGPT** flow on the local computer for eligible ChatGPT plan usage. Send timestamped text for the split. Keep the account session on the local backend. Verify plan access and valid structured output with a real import before calling the personal AI setup ready. If access fails, keep the draft and offer the basic outline while the learner restores access. [ChatGPT plan usage](https://developers.openai.com/siwc/token-sharing-open-source) · [Preview limits](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
-- **Hosted use.** Configure an AI API provider or Ollama on the backend. The learner's normal import flow uses the configured provider. Keep the course format, validation, and progress independent of that provider.
+- **Personal use.** Use the official **Sign in with ChatGPT** flow on the loopback-only backend for eligible ChatGPT plan usage. Keep the account session on that computer. Send timestamped text through the streamed Responses API. Verify plan access and valid structured output with a real import before calling this setup ready. If access fails, keep the draft and offer the basic outline while the learner restores access. [ChatGPT plan usage](https://developers.openai.com/siwc/token-sharing-open-source) · [Preview limits](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
+- **Hosted use.** Configure an AI API provider or Ollama on the backend. Hosted imports use chapters for the first outline and can analyze a caption file supplied by the learner. Keep the course format, validation, and progress independent of that provider.
 
 ## Acceptance checks
 
