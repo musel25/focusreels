@@ -32,6 +32,7 @@ interface YTPlayerOptions {
 /** Subset of the YouTube IFrame Player methods used by this adapter. */
 interface YTPlayer {
   loadVideoById(options: { videoId: string; startSeconds?: number }): void;
+  cueVideoById(options: { videoId: string; startSeconds?: number }): void;
   seekTo(seconds: number, allowSeekAhead: boolean): void;
   playVideo(): void;
   pauseVideo(): void;
@@ -100,6 +101,8 @@ export interface YouTubeIFramePlayerOptions {
   pollIntervalMs?: number;
   /** Receives a YouTube error code, or an Error when the API fails to load. */
   onError?: (error: unknown) => void;
+  /** Use YouTube's controls and cue source changes with playback paused. */
+  nativeControls?: boolean;
 }
 
 /**
@@ -113,6 +116,7 @@ export class YouTubeIFramePlayerAdapter implements PlayerAdapter {
   private readonly listeners = new Set<(snapshot: PlayerStateSnapshot) => void>();
   private readonly pollIntervalMs: number;
   private readonly onError: ((error: unknown) => void) | undefined;
+  private readonly nativeControls: boolean;
 
   private player: YTPlayer | null = null;
   private playerPromise: Promise<YTPlayer | null> | null = null;
@@ -131,6 +135,7 @@ export class YouTubeIFramePlayerAdapter implements PlayerAdapter {
   constructor(container: HTMLElement, options: YouTubeIFramePlayerOptions = {}) {
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
     this.onError = options.onError;
+    this.nativeControls = options.nativeControls ?? false;
     this.mount = container.ownerDocument.createElement('div');
     this.mount.style.width = '100%';
     this.mount.style.height = '100%';
@@ -153,6 +158,12 @@ export class YouTubeIFramePlayerAdapter implements PlayerAdapter {
       return;
     }
     this.loadedVideoId = videoId;
+    if (this.nativeControls) {
+      this.stopPolling();
+      this.playerState = YT_PLAYER_STATE.CUED;
+      player.cueVideoById({ videoId, startSeconds: start });
+      return;
+    }
     player.loadVideoById({ videoId, startSeconds: start });
     this.emit();
   }
@@ -163,7 +174,13 @@ export class YouTubeIFramePlayerAdapter implements PlayerAdapter {
     }
     const target = toSafeSeconds(seconds);
     if (this.player && this.isReady) {
+      const preservePause = this.nativeControls && this.playerState !== YT_PLAYER_STATE.PLAYING &&
+        this.playerState !== YT_PLAYER_STATE.BUFFERING;
       this.player.seekTo(target, true);
+      if (this.nativeControls) {
+        if (preservePause) this.player.pauseVideo();
+        this.emit(target);
+      }
     } else {
       this.pendingSeekSec = target;
     }
@@ -267,7 +284,7 @@ export class YouTubeIFramePlayerAdapter implements PlayerAdapter {
         videoId,
         playerVars: {
           autoplay: 0,
-          controls: 0,
+          controls: this.nativeControls ? 1 : 0,
           rel: 0,
           modestbranding: 1,
           playsinline: 1,
@@ -370,6 +387,7 @@ export class YouTubeIFramePlayerAdapter implements PlayerAdapter {
     return {
       isReady: this.isReady,
       isPlaying: this.playerState === YT_PLAYER_STATE.PLAYING,
+      ...(this.playerState === YT_PLAYER_STATE.BUFFERING && { isBuffering: true }),
       currentTimeSec: currentTimeOverride ?? this.getCurrentTime(),
       durationSec: this.getDuration(),
       playbackRate: ready && this.player ? this.player.getPlaybackRate() : this.desiredRate,

@@ -2,6 +2,15 @@ import type {
   AIProviderConfig,
   AppSettings,
   AppState,
+  CourseDay,
+  CourseLesson,
+  CourseModule,
+  CourseOutline,
+  CoursePace,
+  CourseRecord,
+  CourseSourceProgress,
+  CourseState,
+  CourseUnavailable,
   DailyActivity,
   FillerPanelSettings,
   ReelSegment,
@@ -16,6 +25,10 @@ import type {
   VideoMetadata,
   YouTubeChapter
 } from '../types.js';
+import { MAX_COURSE_FRAMES } from '../types.js';
+import { localDateIso } from '../course/index.js';
+import { mergeCourseRanges } from '../course/ranges.js';
+import { diffDaysIso } from '../planner/dates.js';
 import {
   createDefaultSettings,
   createInitialState,
@@ -251,14 +264,6 @@ function oneOf<T extends string>(value: unknown, options: readonly T[], fallback
   return typeof value === 'string' && (options as readonly string[]).includes(value) ? (value as T) : fallback;
 }
 
-function todayIsoDate(): string {
-  const now = new Date();
-  const y = String(now.getFullYear()).padStart(4, '0');
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
 // ---------------------------------------------------------------------------
 // Normalizers
 // ---------------------------------------------------------------------------
@@ -271,14 +276,166 @@ function normalizeAppState(raw: unknown): AppState {
   const tutorials = normalizeTutorials(raw.tutorials);
   const activeVideoId =
     isString(raw.activeVideoId) && Object.hasOwn(tutorials, raw.activeVideoId) ? raw.activeVideoId : null;
+  const courseState = isRecord(raw.courseState) ? normalizeCourseState(raw.courseState) : undefined;
 
   return {
     tutorials,
     activeVideoId,
     activityLog: normalizeActivityLog(raw.activityLog),
     xp: num(raw.xp, 0),
-    settings: normalizeSettings(raw.settings)
+    settings: normalizeSettings(raw.settings),
+    ...(courseState !== undefined && { courseState })
   };
+}
+
+function normalizeCourseState(raw: Json): CourseState {
+  const records: Record<string, CourseRecord> = {};
+  const sources: Record<string, CourseSourceProgress> = {};
+  if (isRecord(raw.records)) {
+    for (const [id, entry] of Object.entries(raw.records)) {
+      if (!id || id === '__proto__') continue;
+      const record = normalizeCourseRecord(entry, id);
+      if (record) records[id] = record;
+    }
+  }
+  if (isRecord(raw.sources)) {
+    for (const [videoId, entry] of Object.entries(raw.sources)) {
+      if (!videoId || videoId === '__proto__' || !isRecord(entry)) continue;
+      sources[videoId] = {
+        played: mergeCourseRanges(normalizeTimeRanges(entry.played) ?? []),
+        manual: (normalizeTimeRanges(entry.manual) ?? []).flatMap((range) => mergeCourseRanges([range])),
+        bookmarks: asArray(entry.bookmarks).map((item) => normalizeBookmark(item, videoId)).filter(isDefined)
+      };
+    }
+  }
+  const folders = [...new Set([
+    ...asArray(raw.folders).filter(isString).map((name) => name.trim().slice(0, 48)),
+    ...Object.values(records).map((record) => record.collection ?? '')
+  ].filter(Boolean))];
+  return {
+    records,
+    sources,
+    pendingJobIds: [...new Set(asArray(raw.pendingJobIds).filter(isString).filter(Boolean))],
+    activeCourseId: isString(raw.activeCourseId) && Object.hasOwn(records, raw.activeCourseId) ? raw.activeCourseId : null,
+    ...(folders.length > 0 && { folders })
+  };
+}
+
+function normalizeCourseRecord(raw: unknown, id: string): CourseRecord | null {
+  if (!isRecord(raw)) return null;
+  const outline = normalizeCourseOutline(raw.outline);
+  const pace = normalizeCoursePace(raw.pace);
+  if (!outline || !pace) return null;
+  const lessons = new Map(outline.modules.flatMap((module) => module.lessons).map((lesson) => [lesson.id, lesson]));
+  const day = normalizeCourseDay(raw.day, lessons);
+  const resume = normalizeCourseResume(raw.resume, lessons);
+  const title = optionalStr(raw.title)?.trim().slice(0, 160);
+  const collection = optionalStr(raw.collection)?.trim().slice(0, 48);
+  const lastStudiedAtIso = optionalStr(raw.lastStudiedAtIso);
+  return {
+    id, outline, pace, ...(day && { day }), ...(resume && { resume }),
+    ...(title && { title }), ...(collection && { collection }),
+    ...(raw.archived === true && { archived: true }),
+    ...(lastStudiedAtIso && Number.isFinite(Date.parse(lastStudiedAtIso)) && { lastStudiedAtIso })
+  };
+}
+
+function normalizeCourseOutline(raw: unknown): CourseOutline | null {
+  if (!isRecord(raw) || !isString(raw.title) || !Array.isArray(raw.videos) || !Array.isArray(raw.modules)) return null;
+  const videos = raw.videos
+    .map((video) => isRecord(video) && isString(video.videoId) && video.videoId ? normalizeMetadata(video, video.videoId) : null)
+    .filter(isDefined);
+  const durations = new Map(videos.map((video) => [video.videoId, video.durationSec]));
+  const modules = raw.modules
+    .map((module): CourseModule | null => {
+      if (!isRecord(module) || !isString(module.id) || !isString(module.title)) return null;
+      const lessons = asArray(module.lessons).map((lesson) => normalizeCourseLesson(lesson, durations)).filter(isDefined);
+      return lessons.length > 0 ? { id: module.id, title: module.title, lessons } : null;
+    })
+    .filter(isDefined);
+  const evidence = isRecord(raw.visualEvidence) ? raw.visualEvidence : undefined;
+  const supplied = Math.min(MAX_COURSE_FRAMES, Math.floor(nonNeg(evidence?.supplied)));
+  const used = Math.min(supplied, Math.floor(nonNeg(evidence?.used)));
+  return {
+    title: raw.title,
+    videos,
+    modules,
+    unavailable: asArray(raw.unavailable).map(normalizeCourseUnavailable).filter(isDefined),
+    duplicateCount: Math.floor(nonNeg(raw.duplicateCount)),
+    basic: bool(raw.basic, false),
+    ...(supplied > 0 && { visualEvidence: { supplied, used } })
+  };
+}
+
+function normalizeCourseLesson(raw: unknown, durations: ReadonlyMap<string, number>): CourseLesson | null {
+  if (!isRecord(raw) || !isString(raw.id) || !isString(raw.videoId) || !isString(raw.title)) return null;
+  const duration = durations.get(raw.videoId);
+  const startSec = optionalNum(raw.startSec);
+  const endSec = optionalNum(raw.endSec);
+  if (duration === undefined || startSec === undefined || endSec === undefined
+    || startSec < 0 || endSec <= startSec || endSec > duration) return null;
+  return {
+    id: raw.id,
+    title: raw.title,
+    videoId: raw.videoId,
+    startSec,
+    endSec,
+    ...(isString(raw.summary) && { summary: raw.summary }),
+    ...(typeof raw.optional === 'boolean' && { optional: raw.optional })
+  };
+}
+
+function normalizeCourseUnavailable(raw: unknown): CourseUnavailable | null {
+  if (!isRecord(raw) || !isString(raw.title) || !isString(raw.reason)) return null;
+  return {
+    title: raw.title,
+    reason: raw.reason,
+    ...(isString(raw.videoId) && { videoId: raw.videoId }),
+    ...(isString(raw.url) && { url: raw.url })
+  };
+}
+
+function isCalendarDate(value: unknown): value is string {
+  if (!isString(value)) return false;
+  try {
+    diffDaysIso(value, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function normalizeCoursePace(raw: unknown): CoursePace | null {
+  if (!isRecord(raw)) return null;
+  if (raw.mode === 'date' && isCalendarDate(raw.finishDateIso)) return { mode: 'date', finishDateIso: raw.finishDateIso };
+  const minutesPerDay = optionalNum(raw.minutesPerDay);
+  if (raw.mode === 'daily' && minutesPerDay !== undefined && minutesPerDay > 0) return { mode: 'daily', minutesPerDay };
+  return null;
+}
+
+function normalizeCourseDay(raw: unknown, lessons: ReadonlyMap<string, CourseLesson>): CourseDay | undefined {
+  if (!isRecord(raw) || !isCalendarDate(raw.dateIso) || !Array.isArray(raw.assignments)) return undefined;
+  const targetSec = optionalNum(raw.targetSec);
+  if (targetSec === undefined || targetSec < 0) return undefined;
+  const assignments: CourseDay['assignments'] = [];
+  for (const item of raw.assignments) {
+    if (!isRecord(item) || !isString(item.lessonId)) return undefined;
+    const lesson = lessons.get(item.lessonId);
+    const startSec = optionalNum(item.startSec);
+    const endSec = optionalNum(item.endSec);
+    if (!lesson || lesson.videoId !== item.videoId || startSec === undefined || endSec === undefined
+      || startSec < lesson.startSec || endSec > lesson.endSec || endSec <= startSec) return undefined;
+    assignments.push({ lessonId: lesson.id, videoId: lesson.videoId, startSec, endSec });
+  }
+  return { dateIso: raw.dateIso, assignments, targetSec };
+}
+
+function normalizeCourseResume(raw: unknown, lessons: ReadonlyMap<string, CourseLesson>): CourseRecord['resume'] {
+  if (!isRecord(raw) || !isString(raw.lessonId)) return undefined;
+  const lesson = lessons.get(raw.lessonId);
+  const timeSec = optionalNum(raw.timeSec);
+  if (!lesson || timeSec === undefined || timeSec < lesson.startSec || timeSec >= lesson.endSec) return undefined;
+  return { lessonId: lesson.id, timeSec };
 }
 
 function normalizeTutorials(raw: unknown): Record<string, TutorialRecord> {
@@ -426,7 +583,7 @@ function normalizePlanConfig(raw: Json): StudyPlanConfig {
   const config: StudyPlanConfig = {
     mode: oneOf<StudyPlanConfig['mode']>(raw.mode, PLAN_MODES, 'days'),
     reelsPerSet: Math.max(1, Math.floor(num(raw.reelsPerSet, createDefaultSettings().defaultReelsPerSet))),
-    startDateIso: str(raw.startDateIso, todayIsoDate())
+    startDateIso: str(raw.startDateIso, localDateIso())
   };
   const targetDays = optionalNum(raw.targetDays);
   if (targetDays !== undefined) {
@@ -444,7 +601,7 @@ function defaultPlanConfig(): StudyPlanConfig {
     mode: 'days',
     targetDays: 7,
     reelsPerSet: createDefaultSettings().defaultReelsPerSet,
-    startDateIso: todayIsoDate()
+    startDateIso: localDateIso()
   };
 }
 

@@ -1,0 +1,20 @@
+.course-study-grid {
+  display: grid;
+  gap: 1.25rem;
+}
+
+@media (min-width: 48rem) {
+  .course-study-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(14rem, 30%);
+    align-items: start;
+  }
+
+  .course-study-outline {
+    --outline-top: 4.25rem;
+    position: sticky;
+    top: var(--outline-top);
+    max-height: calc(100dvh - var(--outline-top) - 1rem);
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+}

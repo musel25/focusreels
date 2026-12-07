@@ -1,0 +1,16 @@
+.lesson-video[data-expanded='true'] {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  margin: 0;
+}
+
+.lesson-video:is(:fullscreen, [data-expanded='true']) {
+  background: black;
+}
+
+.lesson-video:is(:fullscreen, [data-expanded='true']) [data-lesson-video] {
+  height: 100%;
+  min-height: 0;
+  border-radius: 0;
+}

@@ -245,7 +245,7 @@ async function callGemini(
     responseMimeType: 'application/json'
   };
   if (options.responseSchema) {
-    generationConfig.responseSchema = options.responseSchema;
+    generationConfig.responseJsonSchema = options.responseSchema;
   }
 
   const data = await postJson(

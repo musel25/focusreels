@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 /**
  * End-to-end journeys for FocusReels.
  *
- * Every test opens `/?mockPlayer=1`, so the deterministic mock player runs and no
+ * Every test opens the classic reels route with the deterministic mock player. No
  * YouTube embed loads. The app origin is the only origin that may load. Import and
  * AI calls use `page.route` mocks, so no test reaches a real API.
  */
@@ -12,7 +12,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 // cannot bypass the route mocks or leak state between steps.
 test.use({ serviceWorkers: 'block' });
 
-const APP_PATH = '/?mockPlayer=1';
+const APP_PATH = '/?mockPlayer=1&view=reels';
 /** Fixed local time so "today" (and every plan date) is the same on every run. */
 const FIXED_NOW = new Date(2026, 11, 5, 12, 0, 0);
 /** localStorage key used by `createWebLocalStorageAdapter` (see `STATE_STORAGE_KEY` in core). */
@@ -591,7 +591,7 @@ test.describe('Journey 4: import and AI relevance filter', () => {
     await expect(form.getByText(/That is not a YouTube video link/)).toBeVisible();
     await form.getByRole('button', { name: 'Import tutorial', exact: true }).click();
 
-    await expect(header(page).getByText('No tutorial selected', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'No tutorials yet' })).toBeVisible();
     expect(api.video).toHaveLength(0);
   });
 });
