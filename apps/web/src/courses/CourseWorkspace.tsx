@@ -28,6 +28,7 @@ import { createCourseApi, type ImportScope } from './api.js';
 import { CoursePlayer } from './CoursePlayer.js';
 import { CourseLibrary, type CourseLibraryDetails } from './CourseLibrary.js';
 import { CourseStudyView } from './CourseStudyView.js';
+import { DailyStudyProgress, studyDay } from './daily-study.js';
 import { clockTime, shortDate, videoMinutes } from './format.js';
 import { ChatGptConnection, CourseImportPanel, CourseLinkForm, useImportJobs } from './import.js';
 import { canRetryUnavailableVideos, getPendingCourseOutline, reconcileCourseImports } from './import-lifecycle.js';
@@ -59,10 +60,6 @@ interface Session {
 
 const EMPTY_COURSES = emptyCourseState();
 const RESUME_BUTTON = BTN_PRIMARY.replace('h-9', 'min-h-11') + ' max-w-full [overflow-wrap:anywhere] py-2 text-left';
-
-function studyDay(record: CourseRecord, readCoverage: (id: string) => TimeRange[], today: string) {
-  return record.day?.dateIso === today ? record.day : createCourseDay(record.outline, record.pace, readCoverage, today);
-}
 
 function useToday(override?: string) {
   const [today, setToday] = useState(() => localDateIso());
@@ -323,7 +320,7 @@ export function CourseWorkspace({
     return (
       <div className="mx-auto max-w-5xl space-y-5">
         <CourseLibrary records={records} activeCourseId={activeId} readCoverage={readCoverage}
-          imports={pending} onOpenCourse={openFromLibrary} onUpdateCourse={updateDetails}
+          imports={pending} today={today} onOpenCourse={openFromLibrary} onViewPlan={selectCourse} onUpdateCourse={updateDetails}
           folderNames={courses.folders} onCreateFolder={createFolder} onDismissImport={dismissImport}
           onOpenImport={(id) => { setImportId(id); setShowAdd(false); }}
           onAddCourse={() => {
@@ -398,11 +395,6 @@ export function CourseWorkspace({
   const requiredLessons = requiredModules.flatMap((module) => module.lessons.filter((lesson) => !lesson.optional));
   const completedIds = new Set(progress.completedLessonIds);
   const completedRequiredLessons = requiredLessons.filter((lesson) => completedIds.has(lesson.id)).length;
-  const assignmentNames = (ids: string[]) => {
-    const names = new Set(modules.flatMap((module) => module.lessons.some((lesson) => ids.includes(lesson.id)) ? [module.title] : []));
-    return [...names].join(', ');
-  };
-  const todayModules = assignmentNames(day.assignments.map((item) => item.lessonId));
   const catchUpPace: CoursePace | null = course.pace.mode === 'date' && catchUp?.courseId === course.id
     ? { mode: 'daily', minutesPerDay: catchUp.dailyMinutes } : null;
   const outline = <CourseOutlineList outline={course.outline} completedIds={progress.completedLessonIds}
@@ -563,39 +555,27 @@ export function CourseWorkspace({
         ) : null}
       </header>
       <div className="grid items-start gap-5 md:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
-        <div className="min-w-0 space-y-4">
-          <section className={PANEL + ' min-w-0 space-y-4'} aria-label="Today's study">
-            <div className="space-y-1">
-              <h3 className="text-lg font-semibold">
-                {finished ? 'Course complete' : daily.complete ? 'Today’s plan complete' : 'Today’s study'}
-              </h3>
-              {todayModules ? <p className="text-sm text-fg-2">{todayModules}</p> : null}
-              {!finished && next ? (
-                <p className="break-words text-sm text-fg-2">
-                  {next.lesson.title} · {videoMinutes(next.lesson.endSec - next.timeSec)} left
-                  {next.timeSec > next.lesson.startSec ? ' · Resume at ' + clockTime(next.timeSec - next.lesson.startSec) : ''}
-                </p>
-              ) : null}
-            </div>
-            {day.targetSec > 0 ? (
-              <div>
-                <p className="text-sm tabular-nums text-fg-2">{videoMinutes(Math.min(day.targetSec, daily.completedSec))} of {videoMinutes(day.targetSec)} planned</p>
-                <CourseMeter label="Today’s progress" max={day.targetSec} value={daily.completedSec} />
-              </div>
-            ) : null}
+        <section className={PANEL + ' min-w-0 space-y-4'} aria-labelledby="course-plan-heading">
+          <h3 id="course-plan-heading" className="text-lg font-semibold">{finished ? 'Course complete' : 'Study plan'}</h3>
+          {!finished || day.targetSec > 0 ? <DailyStudyProgress targetSec={day.targetSec} completedSec={daily.completedSec} /> : null}
+          <div className="space-y-2">
             {next && !finished ? (
-              <button type="button" className={RESUME_BUTTON} onClick={() => openLesson(course, next.lesson, next.timeSec, { ignoreDay: daily.complete })}>
-                <span>{daily.complete ? 'Keep going · ' : 'Resume '}{next.lesson.title}</span>
-              </button>
+              <>
+                <button type="button" className={RESUME_BUTTON} onClick={() => openLesson(course, next.lesson, next.timeSec, { ignoreDay: daily.complete })}>
+                  <span>{day.targetSec > 0 && daily.complete ? 'Keep going · ' : 'Resume '}{next.lesson.title}</span>
+                </button>
+                {next.timeSec > next.lesson.startSec ? (
+                  <p className="text-sm text-fg-2">Resume at {clockTime(next.timeSec - next.lesson.startSec)}</p>
+                ) : null}
+              </>
             ) : null}
             {saved && saved.lesson.id !== next?.lesson.id ? (
               <button type="button" className={BTN_GHOST + ' h-auto min-h-11 max-w-full break-words text-left'}
                 onClick={() => openLesson(course, saved.lesson, saved.timeSec, { ignoreDay: true })}>Resume saved lesson</button>
             ) : null}
-          </section>
+          </div>
           {!finished ? (
-            <section className={PANEL + ' space-y-3'} aria-label="Study plan">
-              <h3 className="text-base font-semibold">Study plan</h3>
+            <div className="space-y-3 border-t border-line pt-3">
               {catchUpPace && course.pace.mode === 'date' ? (
                 <div className="space-y-2">
                   <p className="text-sm text-fg-2">Your progress is saved. Choose how to pace the work that remains.</p>
@@ -614,11 +594,19 @@ export function CourseWorkspace({
                   </div>
                 </div>
               ) : null}
-              <p className="text-sm text-fg-2">
-                {course.pace.mode === 'date' && course.pace.finishDateIso < today
-                  ? 'Choose a new finish date.'
-                  : 'About ' + forecast.minutesPerDay + ' min/day · Estimated finish ' + shortDate(forecast.finishDateIso)}
-              </p>
+              <div className="space-y-1 text-sm text-fg-2">
+                <p className="font-medium text-fg">
+                  {course.pace.mode === 'daily'
+                    ? course.pace.minutesPerDay + ' min/day pace · Estimated finish ' + shortDate(forecast.finishDateIso)
+                    : course.pace.finishDateIso < today ? 'Choose a new finish date.'
+                      : 'Finish by ' + shortDate(course.pace.finishDateIso) + ' · About ' + forecast.minutesPerDay + ' min/day'}
+                </p>
+                <p>
+                  {course.pace.mode === 'daily'
+                    ? 'Today’s target can be shorter so you can stop at the end of a lesson.'
+                    : 'The plan divides the remaining video time across the days left.'}
+                </p>
+              </div>
               {editingPace ? (
                 <PaceForm initial={course.pace} outline={course.outline} readCoverage={readCoverage}
                   remainingSec={progress.remainingSec} todayIso={today} submitText="Save pace"
@@ -628,12 +616,12 @@ export function CourseWorkspace({
                     setCatchUp(null);
                   }} />
               ) : (
-                <button type="button" className={BTN_GHOST} onClick={() => setEditingPace(true)}>Adjust plan</button>
+                <button type="button" className={BTN_SECONDARY.replace('h-9', 'min-h-11')} onClick={() => setEditingPace(true)}>Adjust plan</button>
               )}
               <CourseSchedule course={course} today={today} readCoverage={readCoverage} />
-            </section>
+            </div>
           ) : null}
-        </div>
+        </section>
         {outline}
       </div>
       {job && (job.status === 'running' || job.status === 'queued') ? (

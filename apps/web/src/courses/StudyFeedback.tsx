@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { PANEL } from '@focusreels/ui';
 import { StudyMilestone, type StudyMilestoneKind } from './StudyProgress.js';
-import { videoMinutes } from './format.js';
+import { videoDuration } from './format.js';
 
 interface Props {
   sequence: number;
@@ -51,7 +51,7 @@ export function StudyFeedback(props: Props) {
   const text = {
     lesson: { title: props.lessonTitle, description: 'Your progress is saved.' },
     module: { title: props.moduleTitle, description: props.moduleLessons + (props.moduleLessons === 1 ? ' lesson complete' : ' lessons complete') },
-    day: { title: 'Today’s plan complete', description: videoMinutes(props.targetSec) + ' of planned video complete' },
+    day: { title: 'Today’s plan complete', description: videoDuration(Math.ceil(props.targetSec)) + ' of planned video complete' },
     course: { title: props.courseTitle, description: props.totalModules + (props.totalModules === 1 ? ' module complete' : ' modules complete') }
   }[kind];
 

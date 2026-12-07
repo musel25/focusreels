@@ -1,5 +1,6 @@
 import { useSyncExternalStore, type ReactNode } from 'react';
 import { BookOpenCheck, CalendarCheck, Check, Trophy, type LucideIcon } from 'lucide-react';
+import { DailyStudyProgress } from './daily-study.js';
 import { videoMinutes } from './format.js';
 
 export interface StudyProgressProps {
@@ -67,10 +68,6 @@ export function StudyProgress({
   optional,
   moduleSteps = []
 }: StudyProgressProps) {
-  const hasTarget = dayTargetSec > 0;
-  const targetMin = Math.ceil(Math.max(0, dayTargetSec) / 60);
-  const elapsedMin = Math.floor(Math.max(0, dayCompletedSec) / 60);
-  const doneMin = dayCompletedSec >= dayTargetSec ? Math.max(targetMin, elapsedMin) : elapsedMin;
   const coursePct = coursePercent(courseTotalSec, courseRemainingSec);
 
   return (
@@ -98,22 +95,7 @@ export function StudyProgress({
         ) : null}
       </div>
 
-      <div className="min-w-0 space-y-1.5">
-        <p className="flex items-baseline justify-between gap-2 text-xs tabular-nums text-fg-2">
-          <span className="min-w-0">
-            {hasTarget ? `${doneMin} of ${targetMin} min today` : 'No target today'}
-          </span>
-        </p>
-        {hasTarget ? (
-          <Meter
-            label="Today's study"
-            now={Math.min(doneMin, targetMin)}
-            max={targetMin}
-            valueText={`${doneMin} of ${targetMin} minutes`}
-            pct={percent(dayCompletedSec, dayTargetSec)}
-          />
-        ) : null}
-      </div>
+      <DailyStudyProgress targetSec={dayTargetSec} completedSec={dayCompletedSec} />
 
       <div className="min-w-0 space-y-1.5">
         <p className="flex flex-wrap items-baseline justify-between gap-x-2 text-xs tabular-nums text-fg-2">

@@ -24,7 +24,7 @@ test('builds a course and keeps the next action readable at 320 px', async ({ pa
   await page.getByLabel('YouTube video or playlist link').fill(url);
   await page.getByRole('button', { name: 'Build course' }).click();
   await expect(page.getByRole('button', { name: 'Start SQL course' })).toBeVisible();
-  await page.getByRole('tab', { name: 'Plan' }).click();
+  await page.getByRole('button', { name: 'View plan for SQL course' }).click();
   await page.getByRole('button', { name: 'Adjust plan' }).click();
   await page.getByText('Finish by a date', { exact: true }).click();
   await expect(page.getByRole('radio', { name: 'Finish by a date' })).toBeChecked();
@@ -167,12 +167,13 @@ test('shows each new milestone in order and lets the learner keep going', async 
   await mark.click();
   await expect(feedback).toHaveAttribute('data-milestone', 'module');
   await expect(feedback.getByRole('status')).toContainText('Select data');
-  await expect(page.getByRole('progressbar', { name: "Today's study" })).toHaveAttribute('aria-valuemax', '5');
+  await expect(page.getByRole('progressbar', { name: "Today's study" })).toHaveAttribute('aria-valuetext', '3 min 12 sec of 4 min 36 sec');
   await next.click();
   await expect(page.getByText('Stop for today 1:23')).toBeVisible();
   await mark.click();
   await expect(feedback).toHaveAttribute('data-milestone', 'day');
   await expect(feedback.getByRole('status')).toContainText('Today’s plan complete');
+  await expect(feedback.getByRole('status')).toContainText('4 min 36 sec of planned video complete');
   await expect(page.getByRole('button', { name: 'Done for today' })).toBeVisible();
   await page.getByRole('button', { name: 'Keep going' }).click();
   await expect(page.getByRole('heading', { name: 'Identify the source table with FROM' })).toBeVisible();
@@ -218,7 +219,8 @@ test('stores folders and progress through drag, reload, archive, and restore', a
   await page.reload();
   await folder.click();
   await expect(original).toBeVisible();
-  await expect(original.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '76');
+  await expect(original.getByRole('progressbar', { name: 'Read data with SQL progress' })).toHaveAttribute('aria-valuenow', '76');
+  await expect(original.getByRole('progressbar', { name: "Today's study" })).toHaveAttribute('aria-valuetext', '1 min 15 sec of 6 min 13 sec');
   await original.locator('summary').click();
   await original.getByLabel('Course name').fill('SQL notebook');
   await original.getByRole('button', { name: 'Save details' }).click();
@@ -232,7 +234,7 @@ test('stores folders and progress through drag, reload, archive, and restore', a
   const search = page.getByRole('searchbox', { name: 'Search courses' });
   await search.fill('analytics');
   await expect(course).toBeVisible();
-  await expect(course.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '76');
+  await expect(course.getByRole('progressbar', { name: 'SQL notebook progress' })).toHaveAttribute('aria-valuenow', '76');
   await course.getByRole('button', { name: 'Continue SQL notebook' }).click();
   await expect(page.getByRole('heading', { name: 'Limit results and find distinct values' })).toBeVisible();
 });

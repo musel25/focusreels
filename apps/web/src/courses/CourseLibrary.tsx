@@ -3,8 +3,9 @@ import {
   Archive, ArchiveRestore, BookOpen, Check, ChevronDown, CircleAlert, Folder, FolderOpen, FolderPlus, GripVertical,
   Inbox, Loader, Plus, Search
 } from 'lucide-react';
-import { getCourseProgress, localDateIso, type CourseImportJob, type CourseRecord, type TimeRange } from '@focusreels/core';
+import { getCourseDayProgress, getCourseProgress, localDateIso, type CourseImportJob, type CourseRecord, type TimeRange } from '@focusreels/core';
 import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, EmptyState, FIELD, FIELD_LABEL } from '@focusreels/ui';
+import { DailyStudyProgress, studyDay } from './daily-study.js';
 import { shortDate, videoMinutes } from './format.js';
 import { courseImportStage, courseImportStatus, courseImportTitle, hasPlayableLessons } from './import-lifecycle.js';
 import { CourseMeter } from './outline.js';
@@ -17,8 +18,10 @@ export interface CourseLibraryProps {
   activeCourseId: string | null;
   readCoverage: (videoId: string) => TimeRange[];
   imports: CourseImportJob[];
+  today?: string;
   folderNames?: string[];
   onOpenCourse: (id: string) => void;
+  onViewPlan?: (id: string) => void;
   onOpenImport: (id: string) => void;
   onDismissImport?: (id: string) => void;
   onAddCourse: () => void;
@@ -204,11 +207,14 @@ function ManageForm({ entry, folders, onSave, onArchive }: {
   );
 }
 
-function CourseCard({ entry, active, folders, onOpen, onUpdate, onDragStart, onDragEnd }: {
+function CourseCard({ entry, active, folders, today, readCoverage, onOpen, onViewPlan, onUpdate, onDragStart, onDragEnd }: {
   entry: Entry;
   active: boolean;
   folders: string[];
+  today: string;
+  readCoverage: CourseLibraryProps['readCoverage'];
   onOpen: () => void;
+  onViewPlan?: () => void;
   onUpdate: (details: CourseLibraryDetails) => void;
   onDragStart: (event: DragEvent) => void;
   onDragEnd: () => void;
@@ -217,6 +223,8 @@ function CourseCard({ entry, active, folders, onOpen, onUpdate, onDragStart, onD
   const { record, title, status, progress, importNote } = entry;
   const finished = status === 'finished';
   const reviewing = finished || Boolean(importNote);
+  const day = finished ? null : studyDay(record, readCoverage, today);
+  const daily = day ? getCourseDayProgress(day, readCoverage) : null;
   const verb = reviewing ? 'Review' : status === 'in-progress' ? 'Continue' : 'Start';
   const cover = record.outline.videos[0]?.thumbnailUrl;
   const [coverFailed, setCoverFailed] = useState(false);
@@ -259,11 +267,26 @@ function CourseCard({ entry, active, folders, onOpen, onUpdate, onDragStart, onD
           <CourseMeter label={title + (importNote ? ' available lesson progress' : ' progress')}
             max={progress.totalSec} value={progress.totalSec - progress.remainingSec} />
         </div>
+        {day && daily ? (
+          <div className="space-y-1 border-t border-line pt-3">
+            <DailyStudyProgress targetSec={day.targetSec} completedSec={daily.completedSec} />
+            <p className="text-xs text-fg-3">
+              {record.pace.mode === 'daily' ? record.pace.minutesPerDay + ' min/day pace' : 'Finish by ' + shortDate(record.pace.finishDateIso)}
+            </p>
+          </div>
+        ) : null}
         {progress.nextLesson ? <p className="break-words text-sm text-fg-3">Next · {progress.nextLesson.title}</p> : null}
-        <button type="button" aria-label={verb + ' ' + title} className={(reviewing ? BTN_SECONDARY : BTN_PRIMARY) + ' ' + TOUCH + ' mt-auto w-full'}
-          onClick={onOpen}>
-          {verb}
-        </button>
+        <div className="mt-auto flex flex-wrap gap-2">
+          <button type="button" aria-label={verb + ' ' + title}
+            className={(reviewing ? BTN_SECONDARY_TOUCH : BTN_PRIMARY_TOUCH) + ' flex-1'} onClick={onOpen}>
+            {verb}
+          </button>
+          {!finished && onViewPlan ? (
+            <button type="button" aria-label={'View plan for ' + title} className={BTN_SECONDARY_TOUCH} onClick={onViewPlan}>
+              View plan
+            </button>
+          ) : null}
+        </div>
       </div>
       <details className="group border-t border-line">
         <summary className={'flex ' + TOUCH + ' cursor-pointer list-none items-center justify-between gap-2 rounded-b-xl px-4 text-sm text-fg-3 hover:text-fg [&::-webkit-details-marker]:hidden'}>
@@ -347,7 +370,7 @@ function needsImportAttention(job: CourseImportJob) {
 }
 
 export function CourseLibrary({
-  records, activeCourseId, readCoverage, imports, folderNames = NO_FOLDERS, onOpenCourse, onOpenImport, onDismissImport,
+  records, activeCourseId, readCoverage, imports, today = localDateIso(), folderNames = NO_FOLDERS, onOpenCourse, onViewPlan, onOpenImport, onDismissImport,
   onAddCourse, onCreateFolder, onUpdateCourse, beforeCourses
 }: CourseLibraryProps) {
   const [query, setQuery] = useState('');
@@ -449,6 +472,7 @@ export function CourseLibrary({
   function renderCard(entry: Entry) {
     return (
       <CourseCard key={entry.record.id} entry={entry} active={entry.record.id === activeCourseId} folders={folders}
+        today={today} readCoverage={readCoverage} onViewPlan={onViewPlan ? () => onViewPlan(entry.record.id) : undefined}
         onOpen={() => onOpenCourse(entry.record.id)} onUpdate={(details) => update(entry, details)}
         onDragStart={(event) => {
           event.dataTransfer.effectAllowed = 'move';

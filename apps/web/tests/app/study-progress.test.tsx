@@ -41,7 +41,7 @@ describe('StudyProgress', () => {
     const region = screen.getByRole('group', { name: 'Study progress' });
     expect(within(region).getByText('Module 2 of 5')).toBeInTheDocument();
     expect(within(region).getByText('Lesson 3 of 12')).toBeInTheDocument();
-    expect(within(region).getByText('12 of 20 min today')).toBeInTheDocument();
+    expect(within(region).getByText('Today · 12 min 30 sec of 20 min')).toBeInTheDocument();
     expect(within(region).getByText('25%')).toBeInTheDocument();
     expect(within(region).getByText('1 of 5 modules done')).toBeInTheDocument();
     expect(within(region).getByText('50 min left')).toBeInTheDocument();
@@ -52,24 +52,24 @@ describe('StudyProgress', () => {
     render(<StudyProgress {...progress} />);
     const meter = screen.getByRole('progressbar', { name: "Today's study" });
     expect(meter).toHaveAttribute('aria-valuemin', '0');
-    expect(meter).toHaveAttribute('aria-valuemax', '20');
-    expect(meter).toHaveAttribute('aria-valuenow', '12');
-    expect(meter).toHaveAttribute('aria-valuetext', '12 of 20 minutes');
+    expect(meter).toHaveAttribute('aria-valuemax', '1200');
+    expect(meter).toHaveAttribute('aria-valuenow', '750');
+    expect(meter).toHaveAttribute('aria-valuetext', '12 min 30 sec of 20 min');
     const course = screen.getByRole('progressbar', { name: 'Course progress' });
     expect(course).toHaveAttribute('aria-valuenow', '25');
   });
 
   it('caps the meter at the target and never reports a false finished course', () => {
     render(<StudyProgress {...progress} dayCompletedSec={45 * 60} courseRemainingSec={1} courseTotalSec={10000} />);
-    expect(screen.getByRole('progressbar', { name: "Today's study" })).toHaveAttribute('aria-valuenow', '20');
-    expect(screen.getByText('45 of 20 min today')).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: "Today's study" })).toHaveAttribute('aria-valuenow', '1200');
+    expect(screen.getByText('Today complete · 20 min')).toBeInTheDocument();
     expect(screen.getByText('99%')).toBeInTheDocument();
   });
 
   it('shows a finished daily target when the target includes a partial minute', () => {
     render(<StudyProgress {...progress} dayTargetSec={373} dayCompletedSec={373} />);
-    expect(screen.getByRole('progressbar', { name: "Today's study" })).toHaveAttribute('aria-valuenow', '7');
-    expect(screen.getByText('7 of 7 min today')).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: "Today's study" })).toHaveAttribute('aria-valuenow', '373');
+    expect(screen.getByText('Today complete · 6 min 13 sec')).toBeInTheDocument();
   });
 
   it('shows 100% only when nothing remains and guards an empty course', () => {
@@ -77,7 +77,7 @@ describe('StudyProgress', () => {
     expect(screen.getByText('100%')).toBeInTheDocument();
     rerender(<StudyProgress {...progress} courseTotalSec={0} courseRemainingSec={0} dayTargetSec={0} dayCompletedSec={0} />);
     expect(screen.getByText('0%')).toBeInTheDocument();
-    expect(screen.getByText('No target today')).toBeInTheDocument();
+    expect(screen.getByText('No lessons planned today')).toBeInTheDocument();
     expect(screen.queryByRole('progressbar', { name: "Today's study" })).not.toBeInTheDocument();
   });
 

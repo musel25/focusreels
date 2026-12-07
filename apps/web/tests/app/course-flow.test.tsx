@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { createMemoryStorageAdapter } from '@focusreels/core';
@@ -64,11 +64,18 @@ describe('Course flow', () => {
     await user.type(await screen.findByLabelText('YouTube video or playlist link'), url);
     await user.click(screen.getByRole('button', { name: 'Build course' }));
     expect(await screen.findByRole('button', { name: 'Start SQL for analysis' })).toBeInTheDocument();
-    await user.click(screen.getByRole('tab', { name: 'Plan' }));
+    const card = screen.getByRole('article', { name: 'SQL for analysis' });
+    expect(within(card).getByText('20 min/day pace')).toBeInTheDocument();
+    expect(within(card).getByRole('progressbar', { name: "Today's study" })).toHaveAttribute('aria-valuemax', '240');
+    await user.click(within(card).getByRole('button', { name: 'View plan for SQL for analysis' }));
+    expect(screen.getByRole('heading', { name: 'SQL for analysis' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Play lesson' })).not.toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: "Today's study" })).toHaveAttribute('aria-valuemax', '240');
     await user.click(await screen.findByRole('button', { name: 'Adjust plan' }));
     await user.clear(await screen.findByLabelText('Daily minutes'));
     await user.type(screen.getByLabelText('Daily minutes'), '2');
     await user.click(screen.getByRole('button', { name: 'Save pace' }));
+    expect(screen.getByRole('progressbar', { name: "Today's study" })).toHaveAttribute('aria-valuemax', '120');
     await user.click(screen.getByRole('button', { name: 'Resume Select rows' }));
     await screen.findByRole('heading', { name: 'Select rows' });
     expect(fetchImpl).toHaveBeenCalledWith('/api/courses/jobs', expect.objectContaining({ method: 'POST' }));

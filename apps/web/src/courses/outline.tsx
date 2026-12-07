@@ -103,7 +103,7 @@ function OutlineLesson({ active, onOpen, children }: { active: boolean; onOpen?:
   ) : <div className={row + ' text-fg-2'}>{children}</div>;
 }
 
-export function CourseMeter({ label, max, value }: { label: string; max: number; value: number }) {
+export function CourseMeter({ label, max, value, valueText }: { label: string; max: number; value: number; valueText?: string }) {
   const bounded = Math.min(max, Math.max(0, value));
   return (
     <div
@@ -111,7 +111,8 @@ export function CourseMeter({ label, max, value }: { label: string; max: number;
       aria-label={label}
       aria-valuemin={0}
       aria-valuemax={Math.max(1, max)}
-      aria-valuenow={Math.round(bounded)}
+      aria-valuenow={Math.min(max, Math.round(bounded))}
+      aria-valuetext={valueText}
       className="mt-2 h-1.5 overflow-hidden rounded-full bg-raised"
     >
       <div className="h-full rounded-full bg-accent motion-safe:transition-[width] motion-safe:duration-300 motion-safe:ease-calm"
