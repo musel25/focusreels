@@ -307,11 +307,16 @@ function normalizeCourseState(raw: Json): CourseState {
       };
     }
   }
+  const folders = [...new Set([
+    ...asArray(raw.folders).filter(isString).map((name) => name.trim().slice(0, 48)),
+    ...Object.values(records).map((record) => record.collection ?? '')
+  ].filter(Boolean))];
   return {
     records,
     sources,
     pendingJobIds: [...new Set(asArray(raw.pendingJobIds).filter(isString).filter(Boolean))],
-    activeCourseId: isString(raw.activeCourseId) && Object.hasOwn(records, raw.activeCourseId) ? raw.activeCourseId : null
+    activeCourseId: isString(raw.activeCourseId) && Object.hasOwn(records, raw.activeCourseId) ? raw.activeCourseId : null,
+    ...(folders.length > 0 && { folders })
   };
 }
 

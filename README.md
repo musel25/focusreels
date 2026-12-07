@@ -4,9 +4,9 @@ FocusReels turns a YouTube video or playlist into a course with lessons, daily s
 
 ## Key Features
 
-- **Library** groups courses by progress. Name courses, put them in collections, and archive them with their progress saved.
+- **Library** groups courses by progress. Create folders and drag courses into them, or use **Move to folder** in **Manage**. Archive courses with their progress saved.
 - **Plan** builds a schedule around a finish date or minutes per day. Finished lessons stay complete when you change pace.
-- **Study** shows progress through today's plan, the current module, and the full course. Hover over the video timeline to preview a lesson. Seek by clicking, dragging, or using the arrow keys.
+- **Study** shows progress through today's plan, the current module, and the full course. Use the lesson timeline to seek within the lesson. **Full screen** keeps the outline, progress, and playback controls available.
 - **Classic reels** are available under **More options**. Existing reel progress counts toward courses that use the same video.
 
 ## Workspace Layout
@@ -25,7 +25,7 @@ npm run dev
 
 ### Course imports on your computer
 
-Open **Library** and paste a YouTube link, or select **Try a sample course**. Configure `YOUTUBE_DATA_API_KEY` on the backend to import playlists. When FocusReels cannot get captions, it uses chapters or makes a basic outline from the video duration.
+Open **Library** and paste a YouTube link, or select **Try a sample course**. A course appears in the Library as soon as its first lessons are ready. Its default plan is 20 minutes per day. Change it under **Plan**. Configure `YOUTUBE_DATA_API_KEY` on the backend to import playlists. When FocusReels cannot get captions, it uses chapters or makes a basic outline from the video duration.
 
 To use your ChatGPT plan for course splitting, start FocusReels on its default local address.
 

@@ -59,15 +59,6 @@
   bottom: 0;
 }
 
-/* Lesson band: a quiet frame around the lesson being studied. */
-.vt-span[data-layer='active'] {
-  top: -4px;
-  bottom: -4px;
-  border-radius: 6px;
-  background: var(--color-accent-soft);
-  box-shadow: inset 0 0 0 1px var(--color-line-strong);
-}
-
 /* Played sections stand out from manual and legacy credit. */
 .vt-span[data-layer='played'] {
   background: var(--color-accent);
@@ -75,15 +66,6 @@
 
 .vt-span[data-layer='credited'] {
   background: color-mix(in oklab, var(--color-accent) 65%, var(--color-raised));
-}
-
-.vt-boundary {
-  position: absolute;
-  top: -3px;
-  bottom: -3px;
-  width: 1px;
-  background: var(--color-line-strong);
-  pointer-events: none;
 }
 
 .vt-stop {
@@ -125,33 +107,17 @@
   position: absolute;
   bottom: calc(50% + 14px);
   transform: translateX(-50%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.0625rem;
-  max-width: min(16rem, 100%);
   padding: 0.25rem 0.5rem;
   border-radius: 0.5rem;
   background: var(--color-raised);
   box-shadow: var(--shadow-float), inset 0 0 0 1px var(--color-line-strong);
   pointer-events: none;
   z-index: 1;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.vt-preview-time {
   font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
   font-weight: 600;
   color: var(--color-fg);
-}
-
-.vt-preview-title {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: 0.75rem;
-  color: var(--color-fg-2);
+  white-space: nowrap;
 }
 
 @media (prefers-reduced-motion: no-preference) {

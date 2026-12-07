@@ -1,27 +1,18 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { findTimelineLessonAt, type getCourseTimeline, type TimeRange } from '@focusreels/core';
+import type { CourseLesson, TimeRange } from '@focusreels/core';
+import { clockTime } from './format.js';
 import './VideoTimeline.css';
 
 interface Props {
-  timeline: ReturnType<typeof getCourseTimeline>;
-  activeLessonId: string;
+  lesson: CourseLesson;
   positionSec: number;
-  stopSec: number;
+  dayStopSec: number;
   played: TimeRange[];
   credited: TimeRange[];
   onSeek: (timeSec: number) => void;
 }
 
 const KEY_STEP_SEC = 5;
-
-function timestamp(seconds: number, withHours: boolean): string {
-  const total = Math.floor(Math.max(0, Number.isFinite(seconds) ? seconds : 0));
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor(total / 60) % 60;
-  const secs = String(total % 60).padStart(2, '0');
-  if (!withHours) return Math.floor(total / 60) + ':' + secs;
-  return hours + ':' + String(minutes).padStart(2, '0') + ':' + secs;
-}
 
 function percent(seconds: number, durationSec: number): number {
   return durationSec > 0 ? Math.min(100, Math.max(0, (seconds / durationSec) * 100)) : 0;
@@ -31,11 +22,15 @@ function pct(value: number): string {
   return String(Math.round(value * 1000) / 1000) + '%';
 }
 
-/** Returns sorted copies clipped to the video. The input is never changed. */
-function visibleRanges(ranges: readonly TimeRange[], durationSec: number): TimeRange[] {
+/** Returns the coverage within the lesson in elapsed seconds. */
+function visibleRanges(ranges: readonly TimeRange[], lesson: TimeRange): TimeRange[] {
   return ranges
-    .map(({ startSec, endSec }) => ({ startSec: Math.max(0, startSec), endSec: Math.min(durationSec, endSec) }))
-    .filter(({ startSec, endSec }) => Number.isFinite(startSec) && Number.isFinite(endSec) && endSec > startSec)
+    .flatMap(({ startSec, endSec }) => {
+      if (!Number.isFinite(startSec) || !Number.isFinite(endSec)) return [];
+      const start = Math.max(startSec, lesson.startSec);
+      const end = Math.min(endSec, lesson.endSec);
+      return end > start ? [{ startSec: start - lesson.startSec, endSec: end - lesson.startSec }] : [];
+    })
     .sort((a, b) => a.startSec - b.startSec);
 }
 
@@ -45,32 +40,33 @@ function Span({ layer, range, durationSec }: { layer: string; range: TimeRange; 
   return <span className="vt-span" data-layer={layer} style={{ left: pct(left), width: pct(width) }} />;
 }
 
-export function VideoTimeline({ timeline, activeLessonId, positionSec, stopSec, played, credited, onSeek }: Props) {
-  const { durationSec, lessons } = timeline;
+export function VideoTimeline({ lesson, positionSec, dayStopSec, played, credited, onSeek }: Props) {
+  const { startSec, endSec } = lesson;
+  const durationSec = endSec - startSec;
   const slider = useRef<HTMLDivElement>(null);
   const [preview, setPreview] = useState<number | null>(null);
   const dragging = useRef<number | null>(null);
 
-  const withHours = durationSec >= 3600;
-  const position = Math.min(durationSec, Math.max(0, Number.isFinite(positionSec) ? positionSec : 0));
-  const active = lessons.find(({ id }) => id === activeLessonId);
-  const current = findTimelineLessonAt(lessons, position, activeLessonId)?.lesson;
-  const showStop = Number.isFinite(stopSec) && stopSec > 0 && stopSec < durationSec;
+  const position = Number.isFinite(positionSec) ? Math.min(endSec, Math.max(startSec, positionSec)) - startSec : 0;
+  const stopTime = dayStopSec > 0 && dayStopSec >= startSec && dayStopSec <= endSec
+    ? clockTime(dayStopSec - startSec) : null;
+  const positionTime = clockTime(position);
+  const durationTime = clockTime(durationSec);
 
-  const boundaries = [...new Set(lessons.flatMap(({ startSec, endSec }) => [startSec, endSec]))]
-    .filter((seconds) => seconds > 0 && seconds < durationSec)
-    .sort((a, b) => a - b);
+  function seekElapsed(elapsedSec: number) {
+    const target = Math.min(durationSec, Math.max(0, elapsedSec));
+    onSeek(target === durationSec ? endSec : startSec + target);
+  }
 
-  function timeAt(clientX: number): number | null {
+  function elapsedAt(clientX: number): number | null {
     const rect = slider.current?.getBoundingClientRect();
     if (!rect || rect.width <= 0 || !Number.isFinite(clientX)) return null;
     return Math.min(1, Math.max(0, (clientX - rect.left) / rect.width)) * durationSec;
   }
 
   function updatePreview(event: PointerEvent) {
-    const timeSec = timeAt(event.clientX);
-    if (timeSec !== null) setPreview(timeSec);
-    return timeSec;
+    const elapsedSec = elapsedAt(event.clientX);
+    if (elapsedSec !== null) setPreview(elapsedSec);
   }
 
   function onPointerDown(event: PointerEvent<HTMLDivElement>) {
@@ -94,9 +90,9 @@ export function VideoTimeline({ timeline, activeLessonId, positionSec, stopSec, 
   function onPointerUp(event: PointerEvent<HTMLDivElement>) {
     if (dragging.current !== event.pointerId) return;
     dragging.current = null;
-    const timeSec = timeAt(event.clientX) ?? preview;
+    const elapsedSec = elapsedAt(event.clientX) ?? preview;
     setPreview(null);
-    if (timeSec !== null) onSeek(timeSec);
+    if (elapsedSec !== null) seekElapsed(elapsedSec);
   }
 
   function onPointerCancel() {
@@ -119,34 +115,33 @@ export function VideoTimeline({ timeline, activeLessonId, positionSec, stopSec, 
     }[event.key];
     if (target === undefined) return;
     event.preventDefault();
-    onSeek(Math.min(durationSec, Math.max(0, target)));
+    seekElapsed(target);
   }
 
-  const previewLesson = preview === null ? undefined : findTimelineLessonAt(lessons, preview, activeLessonId)?.lesson;
   const valueText = [
-    timestamp(position, withHours) + ' of ' + timestamp(durationSec, withHours),
-    current?.title,
-    showStop ? 'stop for today at ' + timestamp(stopSec, withHours) : undefined
+    positionTime + ' of ' + durationTime,
+    lesson.title,
+    stopTime && 'stop for today at ' + stopTime
   ].filter(Boolean).join(', ');
 
   return (
     <div className="vt">
       <div className="vt-readout" aria-hidden="true">
-        <span>Video</span>
-        <span className="vt-now">{timestamp(position, withHours)}</span>
+        <span>Lesson</span>
+        <span className="vt-now">{positionTime}</span>
         <span className="vt-sep">/</span>
-        <span className="vt-total">{timestamp(durationSec, withHours)}</span>
-        {showStop && <span className="vt-stop-note">Stop for today {timestamp(stopSec, withHours)}</span>}
+        <span className="vt-total">{durationTime}</span>
+        {stopTime && <span className="vt-stop-note">Stop for today {stopTime}</span>}
       </div>
       <div
         ref={slider}
         className="vt-slider"
         role="slider"
         tabIndex={0}
-        aria-label="Video timeline"
+        aria-label="Lesson timeline"
         aria-valuemin={0}
         aria-valuemax={durationSec}
-        aria-valuenow={Math.round(position * 100) / 100}
+        aria-valuenow={position}
         aria-valuetext={valueText}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -156,17 +151,13 @@ export function VideoTimeline({ timeline, activeLessonId, positionSec, stopSec, 
         onKeyDown={onKeyDown}
       >
         <div className="vt-track" data-layer="track" aria-hidden="true">
-          {active && <Span layer="active" range={active} durationSec={durationSec} />}
-          {visibleRanges(credited, durationSec).map((range) => (
+          {visibleRanges(credited, lesson).map((range) => (
             <Span key={'c' + range.startSec + '-' + range.endSec} layer="credited" range={range} durationSec={durationSec} />
           ))}
-          {visibleRanges(played, durationSec).map((range) => (
+          {visibleRanges(played, lesson).map((range) => (
             <Span key={'p' + range.startSec + '-' + range.endSec} layer="played" range={range} durationSec={durationSec} />
           ))}
-          {boundaries.map((seconds) => (
-            <span key={seconds} className="vt-boundary" data-layer="boundary" style={{ left: pct(percent(seconds, durationSec)) }} />
-          ))}
-          {showStop && <span className="vt-stop" data-layer="stop" style={{ left: pct(percent(stopSec, durationSec)) }} />}
+          {stopTime && <span className="vt-stop" data-layer="stop" style={{ left: pct(percent(dayStopSec - startSec, durationSec)) }} />}
           {preview !== null && <span className="vt-ghost" style={{ left: pct(percent(preview, durationSec)) }} />}
           <span className="vt-playhead" data-layer="playhead" style={{ left: pct(percent(position, durationSec)) }} />
         </div>
@@ -175,10 +166,9 @@ export function VideoTimeline({ timeline, activeLessonId, positionSec, stopSec, 
             className="vt-preview"
             data-testid="timeline-preview"
             aria-hidden="true"
-            style={{ left: `clamp(min(8rem, 50%), ${pct(percent(preview, durationSec))}, max(50%, calc(100% - 8rem)))` }}
+            style={{ left: `clamp(min(2rem, 50%), ${pct(percent(preview, durationSec))}, max(50%, calc(100% - 2rem)))` }}
           >
-            <span className="vt-preview-time">{timestamp(preview, withHours)}</span>
-            {previewLesson && <span className="vt-preview-title">{previewLesson.title}</span>}
+            {clockTime(preview)}
           </div>
         )}
       </div>

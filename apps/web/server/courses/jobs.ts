@@ -25,7 +25,7 @@ interface VideoWork extends PlaylistEntry {
 }
 
 export interface CourseJobRecord {
-  job: Omit<CourseImportJob, 'outline' | 'processed' | 'total'>;
+  job: Omit<CourseImportJob, 'title' | 'outline' | 'processed' | 'total'>;
   source: CourseSource;
   title?: string;
   entries: VideoWork[];
@@ -128,9 +128,11 @@ export function publicJob(record: CourseJobRecord): CourseImportJob {
   const unavailable: CourseUnavailable[] = [];
   let processed = 0;
   for (const entry of record.entries) {
-    if (entry.metadata && entry.completed) {
+    // Keep the previous outline while a caption update is in progress.
+    const playable = entry.completed ?? entry.windows;
+    if (entry.metadata && playable?.length) {
       videos.push(entry.metadata);
-      results.push(...entry.completed);
+      results.push(...playable);
       if (!entry.windows) processed += 1;
     }
     if (entry.unavailable) {
@@ -143,10 +145,12 @@ export function publicJob(record: CourseJobRecord): CourseImportJob {
     }
   }
 
+  const title = record.title ?? videos[0]?.title ??
+    record.entries.find((entry) => entry.metadata)?.metadata?.title ?? unavailable[0]?.title;
   let outline: CourseOutline | undefined;
   if (videos.length || unavailable.length) {
     outline = {
-      title: record.title ?? videos[0]?.title ?? unavailable[0]?.title ?? 'YouTube course',
+      title: title ?? 'YouTube course',
       videos,
       modules: groupModules(results),
       unavailable,
@@ -154,7 +158,7 @@ export function publicJob(record: CourseJobRecord): CourseImportJob {
       basic: results.some(result => result.basic)
     };
   }
-  return { ...record.job, processed, total: record.entries.length, ...(outline ? { outline } : {}) };
+  return { ...record.job, processed, total: record.entries.length, ...(title ? { title } : {}), ...(outline ? { outline } : {}) };
 }
 
 export function queueJob(record: CourseJobRecord, basic: boolean) {

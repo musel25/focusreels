@@ -5,13 +5,21 @@ export type ImportScope = 'video' | 'playlist';
 type ChatGptStatus = { connected: boolean; message?: string };
 const JOB_PATH = '/api/courses/jobs';
 
+export class CourseApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
 export function createCourseApi(fetchImpl: typeof fetch = fetch) {
   async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const response = await fetchImpl(path, init);
     const contentType = response.headers.get('content-type') ?? '';
     const data = contentType.includes('json') ? await response.json() : null;
     if (!response.ok || !data) {
-      throw new Error(typeof data?.error === 'string' ? data.error : 'The course service is unavailable. Try again.');
+      throw new CourseApiError(
+        typeof data?.error === 'string' ? data.error : 'The course service is unavailable. Try again.', response.status
+      );
     }
     return data as T;
   }

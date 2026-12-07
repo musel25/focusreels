@@ -5,20 +5,17 @@ import {
   courseCoverage,
   createCourseDay,
   emptyCourseState,
-  findCourseLessonAt,
   getCourseBookmarks,
   getCourseDayProgress,
   getCourseDayResume,
   getCoursePlanForecast,
   getCourseProgress,
   getCourseResume,
-  getCourseTimeline,
   localDateIso,
   updateCourseCredit,
   type AppState,
   type CourseImportJob,
   type CourseLesson,
-  type CourseOutline,
   type CoursePace,
   type CourseRecord,
   type CourseState,
@@ -29,8 +26,10 @@ import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, FIELD, PANEL } from '@focusreels
 import { createCourseApi, type ImportScope } from './api.js';
 import { CoursePlayer } from './CoursePlayer.js';
 import { CourseLibrary, type CourseLibraryDetails } from './CourseLibrary.js';
+import { CourseStudyView } from './CourseStudyView.js';
 import { clockTime, shortDate, videoMinutes } from './format.js';
 import { ChatGptConnection, CourseImportPanel, CourseLinkForm, useImportJobs } from './import.js';
+import { canRetryUnavailableVideos, getPendingCourseOutline, reconcileCourseImports } from './import-lifecycle.js';
 import { CourseMeter, CourseOutlineList } from './outline.js';
 import { PaceForm } from './pace.js';
 import { SAMPLE_COURSE_ID, sampleCourse } from './sample.js';
@@ -62,16 +61,6 @@ const RESUME_BUTTON = BTN_PRIMARY.replace('h-9', 'min-h-11') + ' max-w-full [ove
 
 function studyDay(record: CourseRecord, readCoverage: (id: string) => TimeRange[], today: string) {
   return record.day?.dateIso === today ? record.day : createCourseDay(record.outline, record.pace, readCoverage, today);
-}
-
-function outlineSignature(outline: CourseOutline): string {
-  return JSON.stringify([
-    outline.title, outline.basic, outline.duplicateCount,
-    outline.unavailable.map((video) => [video.videoId, video.title, video.reason, video.url]),
-    outline.modules.map((module) => [module.id, module.title, module.lessons.map((lesson) => [
-      lesson.id, lesson.videoId, lesson.startSec, lesson.endSec, lesson.title, lesson.summary, Boolean(lesson.optional)
-    ])])
-  ]);
 }
 
 function useToday(override?: string) {
@@ -128,8 +117,21 @@ export function CourseWorkspace({
   }, [section]);
 
   function changeCourses(update: (courseState: CourseState) => CourseState) {
-    onChange((current) => ({ ...current, courseState: update(current.courseState ?? EMPTY_COURSES) }));
+    onChange((current) => {
+      const previous = current.courseState ?? EMPTY_COURSES;
+      const courseState = update(previous);
+      return courseState === previous ? current : { ...current, courseState };
+    });
   }
+
+  useEffect(() => {
+    if (courses.pendingJobIds.length === 0) return;
+    onChange((current) => {
+      if (!current.courseState) return current;
+      const courseState = reconcileCourseImports(current.courseState, jobs);
+      return courseState === current.courseState ? current : { ...current, courseState };
+    });
+  }, [courses.pendingJobIds, jobs, onChange]);
 
   function selectCourse(id: string) {
     setSession(null);
@@ -146,6 +148,12 @@ export function CourseWorkspace({
       activeCourseId: select ? record.id : previous.activeCourseId,
       records: { ...previous.records, [record.id]: record }
     }));
+  }
+
+  function acceptImportedOutline(record: CourseRecord, job: CourseImportJob) {
+    changeCourses((previous) => reconcileCourseImports({
+      ...previous, records: { ...previous.records, [record.id]: record }
+    }, { [job.id]: job }));
   }
 
   useEffect(() => {
@@ -173,8 +181,11 @@ export function CourseWorkspace({
     try {
       const job = await api.start(url, scope);
       rememberJob(job);
-      setImportId(job.id);
-      changeCourses((previous) => ({ ...previous, pendingJobIds: [...new Set([...previous.pendingJobIds, job.id])] }));
+      changeCourses((previous) => reconcileCourseImports({
+        ...previous, pendingJobIds: [...new Set([...previous.pendingJobIds, job.id])]
+      }, { [job.id]: job }));
+      setShowAdd(false);
+      setImportId(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not build a course. Try again.');
     } finally {
@@ -196,7 +207,14 @@ export function CourseWorkspace({
       ? Math.min(assignedEnd, lesson.endSec)
       : lesson.endSec;
     const sequence = ++sequenceRef.current;
-    saveRecord({ ...record, day, lastStudiedAtIso: new Date().toISOString(), resume: { lessonId: lesson.id, timeSec: startSec } }, true);
+    changeCourses((previous) => ({
+      ...previous,
+      activeCourseId: record.id,
+      records: { ...previous.records, [record.id]: {
+        ...(previous.records[record.id] ?? record), day, lastStudiedAtIso: new Date().toISOString(),
+        resume: { lessonId: lesson.id, timeSec: startSec }
+      } }
+    }));
     setSession({
       courseId: record.id, lesson, startSec, stopSec, sequence,
       autoplay: options.autoplay ?? false,
@@ -212,11 +230,9 @@ export function CourseWorkspace({
     const next = getCourseResume(record, readCoverage);
     setImportId(null);
     setShowAdd(false);
+    acceptImportedOutline(record, job);
     if (next) openLesson(record, next.lesson, next.timeSec);
-    else {
-      saveRecord(record, true);
-      onSectionChange('plan');
-    }
+    else selectCourse(record.id);
   }
 
   function checkpoint(courseId: string, sequence: number, lesson: CourseLesson, timeSec: number, played: TimeRange[]) {
@@ -237,13 +253,19 @@ export function CourseWorkspace({
   }
 
   const selectedJob = importId ? jobs[importId] : undefined;
-  const pending = courses.pendingJobIds.map((id) => jobs[id]).filter(
-    (job): job is CourseImportJob => Boolean(job && !courses.records[job.id])
-  );
+  const selectedImportCourse = selectedJob ? courses.records[selectedJob.id] : undefined;
+  const pending = courses.pendingJobIds.flatMap((id) => jobs[id] ? [jobs[id]] : []);
+
+  function dismissImport(id: string) {
+    setImportId(null);
+    setShowAdd(false);
+    changeCourses((previous) => ({ ...previous, pendingJobIds: previous.pendingJobIds.filter((jobId) => jobId !== id) }));
+  }
 
   function openFromLibrary(id: string) {
     const record = courses.records[id];
     if (!record || record.archived) return;
+    setImportId(null);
     const day = studyDay(record, readCoverage, today);
     const next = getCourseDayResume(record, day, readCoverage) ?? getCourseResume(record, readCoverage);
     const progress = getCourseProgress(record.outline, readCoverage);
@@ -261,21 +283,36 @@ export function CourseWorkspace({
       const updated = { ...record, ...details };
       if (details.title !== undefined) updated.title = details.title.trim().slice(0, 160) || undefined;
       if (details.collection !== undefined) updated.collection = details.collection.trim().slice(0, 48) || undefined;
+      const folders = [...new Set([...(previous.folders ?? []), record.collection, updated.collection].filter(
+        (name): name is string => Boolean(name)
+      ))];
       return {
         ...previous,
+        ...(folders.length > 0 && { folders }),
         activeCourseId: updated.archived && previous.activeCourseId === id ? null : previous.activeCourseId,
         records: { ...previous.records, [id]: updated }
       };
     });
   }
 
+  function createFolder(value: string) {
+    const name = value.trim().slice(0, 48);
+    if (!name) return;
+    changeCourses((previous) => {
+      const folders = previous.folders ?? [];
+      if (folders.some((folder) => folder.toLowerCase() === name.toLowerCase())) return previous;
+      return { ...previous, folders: [...folders, name] };
+    });
+  }
+
   if (section === 'library') {
-    const firstCourse = records.length === 0 && pending.length === 0;
+    const firstCourse = records.length === 0 && courses.pendingJobIds.length === 0;
     const adding = !selectedJob && (showAdd || firstCourse);
     return (
       <div className="mx-auto max-w-5xl space-y-5">
         <CourseLibrary records={records} activeCourseId={activeId} readCoverage={readCoverage}
           imports={pending} onOpenCourse={openFromLibrary} onUpdateCourse={updateDetails}
+          folderNames={courses.folders} onCreateFolder={createFolder} onDismissImport={dismissImport}
           onOpenImport={(id) => { setImportId(id); setShowAdd(false); }}
           onAddCourse={() => {
             setError('');
@@ -288,13 +325,11 @@ export function CourseWorkspace({
               <button type="button" className={BTN_GHOST} onClick={() => { setImportId(null); setShowAdd(false); }}>
                 <ArrowLeft aria-hidden="true" size={14} /> Back to library
               </button>
-              <CourseImportPanel key={selectedJob.id} job={selectedJob} todayIso={today} api={api} onUpdate={rememberJob}
-                initialPace={courses.records[selectedJob.id]?.pace}
-                onStartCourse={startCourse} onDismiss={() => {
-                  setImportId(null);
-                  setShowAdd(false);
-                  changeCourses((previous) => ({ ...previous, pendingJobIds: previous.pendingJobIds.filter((id) => id !== selectedJob.id) }));
-                }} />
+              <CourseImportPanel key={selectedJob.id} job={selectedJob} api={api} onUpdate={rememberJob}
+                initialPace={selectedImportCourse?.pace}
+                onOpenCourse={selectedImportCourse && !selectedImportCourse.archived ? () => openFromLibrary(selectedImportCourse.id) : undefined}
+                pendingOutline={selectedImportCourse ? getPendingCourseOutline(selectedImportCourse, selectedJob) : undefined}
+                onStartCourse={startCourse} onDismiss={() => dismissImport(selectedJob.id)} />
             </section>
           ) : adding ? (
             <section id="course-import-form" className={PANEL + ' max-w-3xl space-y-4'}>
@@ -340,11 +375,12 @@ export function CourseWorkspace({
   const forecast = getCoursePlanForecast(course.outline, course.pace, readCoverage, today, day);
   const saved = getCourseResume(course, readCoverage);
   const next = getCourseDayResume(course, day, readCoverage) ?? saved;
-  const finished = progress.nextLesson === null && progress.totalModules > 0;
+  const importTracked = courses.pendingJobIds.includes(course.id);
+  const job = importTracked ? jobs[course.id] : undefined;
+  const moreLessonsPending = importTracked && job?.status !== 'ready';
+  const finished = progress.nextLesson === null && progress.totalModules > 0 && !moreLessonsPending;
   const playing = session?.courseId === course.id ? session : null;
-  const job = jobs[course.id];
-  const pendingOutline = job?.status === 'ready' && job.outline && outlineSignature(job.outline) !== outlineSignature(course.outline)
-    ? job.outline : null;
+  const pendingOutline = job ? getPendingCourseOutline(course, job) : undefined;
   const modules = course.outline.modules;
   const requiredModules = modules.filter((module) => module.lessons.some((lesson) => !lesson.optional));
   const requiredLessons = requiredModules.flatMap((module) => module.lessons.filter((lesson) => !lesson.optional));
@@ -358,7 +394,7 @@ export function CourseWorkspace({
   const catchUpPace: CoursePace | null = course.pace.mode === 'date' && catchUp?.courseId === course.id
     ? { mode: 'daily', minutesPerDay: catchUp.dailyMinutes } : null;
   const outline = <CourseOutlineList outline={course.outline} completedIds={progress.completedLessonIds}
-    reveal={revealOutline} headingId="active-course-outline"
+    reveal={Boolean(playing) || revealOutline} headingId="active-course-outline"
     activeLessonId={playing?.lesson.id ?? next?.lesson.id} onOpenLesson={(lesson) => openLesson(
       course, lesson, course.resume?.lessonId === lesson.id && course.resume.timeSec < lesson.endSec
         ? course.resume.timeSec : lesson.startSec
@@ -378,9 +414,8 @@ export function CourseWorkspace({
     const upcoming = progress.nextLesson;
     const dayDone = day.targetSec > 0 && daily.complete;
     const reachedBoundary = position >= playing.stopSec;
-    const timeline = getCourseTimeline(course.outline, lesson.videoId);
     const lastAssignment = day.assignments.at(-1);
-    const dayStopSec = !dayDone && lastAssignment?.videoId === lesson.videoId && playing.startSec < lastAssignment.endSec
+    const dayStopSec = !dayDone && lastAssignment?.lessonId === lesson.id && playing.startSec < lastAssignment.endSec
       ? lastAssignment.endSec : 0;
     function addBookmark() {
       changeCourses((previous) => {
@@ -402,23 +437,22 @@ export function CourseWorkspace({
         <button type="button" className={BTN_GHOST} onClick={() => setSession(null)}>
           <ArrowLeft aria-hidden="true" size={14} /> Back to course
         </button>
-        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,2.05fr)_minmax(0,1fr)]">
-          <section className="min-w-0 space-y-4">
-            <div>
+        <CourseStudyView activeLessonId={lesson.id} outline={outline}
+          heading={<div>
               <p className="break-words text-sm text-fg-3">{courseTitle}{module ? ' / ' + module.title : ''}</p>
               <h2 ref={lessonHeading} tabIndex={-1} className="mt-1 break-words text-2xl font-semibold tracking-tight">{lesson.title}</h2>
               {lesson.summary ? <p className="mt-2 text-sm text-fg-2">{lesson.summary}</p> : null}
-            </div>
-            <div className="lg:sticky lg:top-16 lg:z-10">
+          </div>}
+          progress={(
               <StudyProgress lessonNumber={lesson.optional ? 0 : requiredLessons.findIndex((item) => item.id === lesson.id) + 1}
                 lessonCount={requiredLessons.length} moduleNumber={module ? requiredModules.indexOf(module) + 1 : 0}
                 moduleCount={progress.totalModules} completedLessons={completedRequiredLessons}
                 completedModules={progress.completedModules} dayTargetSec={day.targetSec} dayCompletedSec={daily.completedSec}
                 courseTotalSec={progress.totalSec} courseRemainingSec={progress.remainingSec} optional={Boolean(lesson.optional)}
                 moduleSteps={moduleLessons.map(({ id }) => ({ id, active: id === lesson.id, complete: completedIds.has(id) }))} />
-            </div>
+          )}>
             <CoursePlayer sequence={playing.sequence} lesson={lesson} startSec={playing.startSec} stopSec={playing.stopSec} autoplay={playing.autoplay}
-              dayStopSec={dayStopSec} timeline={timeline}
+              dayStopSec={dayStopSec}
               played={state.courseState?.sources[lesson.videoId]?.played ?? []} credited={readCoverage(lesson.videoId)}
               markControl={!done || manual ? (
                 <button type="button" className={BTN_SECONDARY.replace('h-9', 'min-h-11')} onClick={() => onChange((current) =>
@@ -428,8 +462,8 @@ export function CourseWorkspace({
                 </button>
               ) : null}
               onSeek={(target, wasPlaying) => {
-                const hit = findCourseLessonAt(course.outline, lesson.videoId, target, lesson.id);
-                if (hit) openLesson(course, hit.lesson, hit.timeSec, { autoplay: wasPlaying, focusHeading: false });
+                const timeSec = Math.min(lesson.endSec, Math.max(lesson.startSec, target));
+                openLesson(course, lesson, timeSec, { autoplay: wasPlaying && timeSec < lesson.endSec, focusHeading: false });
               }}
               createPlayer={createPlayer} onCheckpoint={(sequence, sourceLesson, timeSec, ranges) =>
                 checkpoint(course.id, sequence, sourceLesson, timeSec, ranges)} />
@@ -479,9 +513,7 @@ export function CourseWorkspace({
                   openLesson(course, lesson, item.timestampSec, { ignoreDay: true })}>{clockTime(item.timestampSec - lesson.startSec)} · {item.title}</button>)}
               </details>
             ) : null}
-          </section>
-          {outline}
-        </div>
+        </CourseStudyView>
       </div>
     );
   }
@@ -588,16 +620,16 @@ export function CourseWorkspace({
       {job && (job.status === 'running' || job.status === 'queued') ? (
         <p role="status" className="text-sm text-fg-3">{job.processed} of {job.total} videos checked. You can study the current outline.</p>
       ) : null}
-      {pendingOutline ? (
+      {job && pendingOutline ? (
         <section className="space-y-2 border-t border-line pt-3">
           <p className="text-sm text-fg-2">Updated outline ready · {pendingOutline.modules.length} modules</p>
           <CourseOutlineList outline={pendingOutline} />
-          <button className={BTN_SECONDARY} onClick={() => saveRecord({ ...course, outline: pendingOutline, day: undefined })}>
+          <button className={BTN_SECONDARY} onClick={() => acceptImportedOutline({ ...course, outline: pendingOutline, day: undefined }, job)}>
             Use updated outline
           </button>
         </section>
       ) : null}
-      {job && !pendingOutline && (job.status === 'paused' || job.status === 'failed' || job.outline?.unavailable.length) ? (
+      {job && !pendingOutline && (job.status === 'paused' || job.status === 'failed' || job.outline?.basic || canRetryUnavailableVideos(job.outline)) ? (
         <button type="button" className={BTN_SECONDARY} onClick={() => {
           onSectionChange('library');
           setImportId(job.id);

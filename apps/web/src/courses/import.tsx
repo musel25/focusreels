@@ -1,9 +1,11 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, FIELD, FIELD_LABEL, PANEL } from '@focusreels/ui';
-import type { CourseImportJob, CoursePace } from '@focusreels/core';
-import type { CourseApi, ImportScope } from './api.js';
+import type { CourseImportJob, CourseOutline, CoursePace } from '@focusreels/core';
+import { CourseApiError, type CourseApi, type ImportScope } from './api.js';
+import {
+  canRetryUnavailableVideos, courseImportStage, courseImportStatus, courseImportTitle, hasPlayableLessons
+} from './import-lifecycle.js';
 import { CourseOutlineList } from './outline.js';
-import { PaceForm } from './pace.js';
 import { videoMinutes } from './format.js';
 
 function messageOf(error: unknown) {
@@ -21,15 +23,28 @@ export function useImportJobs(api: CourseApi, pendingIds: string[]) {
     async function poll(ids: string[]) {
       const results = await Promise.allSettled(ids.map((id) => api.get(id, controller.signal)));
       if (controller.signal.aborted) return;
-      const next = results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []);
-      setUnreachable(next.length < ids.length);
-      setJobs((previous) => ({ ...previous, ...Object.fromEntries(next.map((job) => [job.id, job])) }));
-      const unfinished = ids.filter((_id, index) => {
-        const result = results[index];
-        return result?.status === 'rejected' || (result?.status === 'fulfilled' &&
-          (result.value.status === 'queued' || result.value.status === 'running'));
-      });
-      if (unfinished.length) timer = setTimeout(() => void poll(unfinished), next.length < ids.length ? 5000 : 2000);
+      const next: [string, CourseImportJob][] = [];
+      const unfinished: string[] = [];
+      let waiting = false;
+      for (const [index, result] of results.entries()) {
+        const id = ids[index]!;
+        if (result.status === 'fulfilled') {
+          const job = result.value;
+          next.push([id, job]);
+          if (job.status === 'queued' || job.status === 'running') unfinished.push(id);
+        } else if (result.reason instanceof CourseApiError && result.reason.status === 404) {
+          next.push([id, {
+            id, status: 'failed', reason: 'missing-job', stage: 'metadata', processed: 0, total: 0,
+            message: 'This import is no longer available. Dismiss it and add the YouTube link again.'
+          }]);
+        } else {
+          waiting = true;
+          unfinished.push(id);
+        }
+      }
+      setUnreachable(waiting);
+      if (next.length) setJobs((previous) => ({ ...previous, ...Object.fromEntries(next) }));
+      if (unfinished.length) timer = setTimeout(() => void poll(unfinished), waiting ? 5000 : 2000);
     }
     void poll(pendingIds);
     return () => {
@@ -42,7 +57,7 @@ export function useImportJobs(api: CourseApi, pendingIds: string[]) {
     setJobs((previous) => ({ ...previous, [job.id]: job }));
     if (job.status === 'queued' || job.status === 'running') setRefresh((count) => count + 1);
   };
-  return { jobs, rememberJob, unreachable };
+  return { jobs, rememberJob, unreachable: unreachable && pendingIds.length > 0 };
 }
 
 export function CourseLinkForm({
@@ -84,22 +99,16 @@ export function CourseLinkForm({
 
 interface ImportPanelProps {
   job: CourseImportJob;
-  todayIso: string;
   api: CourseApi;
   onUpdate: (job: CourseImportJob) => void;
   onStartCourse: (job: CourseImportJob, pace: CoursePace) => void;
+  onOpenCourse?: () => void;
   onDismiss: () => void;
   initialPace?: CoursePace;
+  pendingOutline?: CourseOutline;
 }
 
-const STAGES: Record<string, string> = {
-  metadata: 'Reading the video links',
-  captions: 'Reading chapters and captions',
-  analysis: 'Finding lesson boundaries',
-  complete: 'Outline ready'
-};
-
-export function CourseImportPanel({ job, todayIso, api, onUpdate, onStartCourse, onDismiss, initialPace }: ImportPanelProps) {
+export function CourseImportPanel({ job, api, onUpdate, onStartCourse, onOpenCourse, onDismiss, initialPace, pendingOutline }: ImportPanelProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const id = useId();
@@ -130,22 +139,28 @@ export function CourseImportPanel({ job, todayIso, api, onUpdate, onStartCourse,
     await update(async () => api.addCaptions(job.id, videoId, await file.text()));
   }
 
-  const outline = job.outline;
+  const outline = pendingOutline ?? job.outline;
+  const playable = hasPlayableLessons(outline);
+  const stage = courseImportStage(job);
+  const failed = job.status === 'failed' || (job.status === 'ready' && !playable);
+  const message = job.message || (failed && !playable ? 'No playable lessons are available. Check the YouTube link and retry the import.' : '');
+  const canRetry = job.reason !== 'missing-job' && !working &&
+    (job.status === 'paused' || failed || canRetryUnavailableVideos(outline));
   const requiredSeconds = outline?.modules.flatMap((module) => module.lessons).reduce(
     (total, lesson) => total + (lesson.optional ? 0 : lesson.endSec - lesson.startSec), 0
   ) ?? 0;
   return (
     <section className="space-y-4" aria-label="Course import">
-      {working ? (
-        <div className={PANEL} role="status">
-          <p className="font-semibold">{STAGES[job.stage] ?? 'Building your course'}</p>
-          {job.total > 0 ? <p className="text-sm text-fg-2">{job.processed} of {job.total} videos checked</p> : null}
-          <p className="mt-1 text-sm text-fg-3">You can leave this screen and return to the import.</p>
-        </div>
-      ) : null}
-      {job.message ? <p role="status" className="text-sm text-fg-2">{job.message}</p> : null}
-      {job.retryAt ? <p className="text-sm text-fg-3">Retry after {new Date(job.retryAt).toLocaleString()}.</p> : null}
-      {job.status === 'paused' || job.status === 'failed' || (!working && outline?.unavailable.length) ? (
+      {!playable ? <h2 className="break-words text-xl font-semibold tracking-tight">{courseImportTitle(job)}</h2> : null}
+      <div className={PANEL + ' space-y-1'} role="status">
+        <p className={'font-semibold' + (failed ? ' text-tone-alert' : '')}>{courseImportStatus(job)}</p>
+        {stage ? <p className="text-sm text-fg-2">{stage}</p> : null}
+        {job.status !== 'ready' && job.total > 0 ? <p className="text-sm text-fg-2">{job.processed} of {job.total} videos checked</p> : null}
+        {message ? <p className="text-sm text-fg-2">{message}</p> : null}
+        {job.retryAt ? <p className="text-sm text-fg-3">Retry after {new Date(job.retryAt).toLocaleString()}.</p> : null}
+        {working ? <p className="text-sm text-fg-3">You can leave this screen and return to the import.</p> : null}
+      </div>
+      {canRetry ? (
         <div className="flex flex-wrap items-start gap-2">
           <button type="button" className={BTN_SECONDARY} disabled={busy} onClick={() => void update(() => api.retry(job.id))}>
             Retry import
@@ -158,7 +173,7 @@ export function CourseImportPanel({ job, todayIso, api, onUpdate, onStartCourse,
           {job.reason === 'needs-sign-in' ? <ChatGptConnection api={api} /> : null}
         </div>
       ) : null}
-      {outline && outline.modules.length > 0 ? (
+      {playable ? (
         <div className="grid gap-4 md:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
           <div className={PANEL + ' space-y-4'}>
             <div className="space-y-1">
@@ -166,10 +181,16 @@ export function CourseImportPanel({ job, todayIso, api, onUpdate, onStartCourse,
               <p className="text-sm text-fg-2">{outline.modules.length} modules · {videoMinutes(requiredSeconds)} of required video</p>
               {outline.basic ? <p className="text-sm text-fg-3">Basic outline from chapters or available video time.</p> : null}
               {outline.duplicateCount ? <p className="text-sm text-fg-3">{outline.duplicateCount} repeated videos counted once.</p> : null}
+              {pendingOutline ? <p className="text-sm text-fg-2">Updated outline ready for review.</p> : null}
             </div>
-            {!initialPace || !working ? <PaceForm outline={outline} remainingSec={requiredSeconds} todayIso={todayIso} initial={initialPace}
-              submitText={initialPace ? 'Use this outline' : working ? 'Start available lessons' : 'Start first lesson'}
-              onSubmit={(pace) => onStartCourse(job, pace)} /> : null}
+            {onOpenCourse || (pendingOutline && initialPace) ? (
+              <div className="flex flex-wrap gap-2">
+                {onOpenCourse ? <button type="button" className={BTN_PRIMARY} onClick={onOpenCourse}>Open course</button> : null}
+                {pendingOutline && initialPace ? (
+                  <button type="button" className={BTN_SECONDARY} onClick={() => onStartCourse(job, initialPace)}>Use updated outline</button>
+                ) : null}
+              </div>
+            ) : null}
             {outline.basic && !working ? (
               <details className="border-t border-line pt-3">
                 <summary className="cursor-pointer text-sm text-fg-2">Add timestamped captions</summary>
@@ -189,7 +210,7 @@ export function CourseImportPanel({ job, todayIso, api, onUpdate, onStartCourse,
         </div>
       ) : null}
       {error ? <p role="alert" className="text-sm text-tone-alert">{error}</p> : null}
-      {!working ? <button type="button" className={BTN_GHOST} onClick={onDismiss}>Dismiss import</button> : null}
+      {!working ? <button type="button" className={BTN_GHOST} disabled={busy} onClick={onDismiss}>Dismiss import</button> : null}
     </section>
   );
 }

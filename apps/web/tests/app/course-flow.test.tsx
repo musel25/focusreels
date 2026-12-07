@@ -63,9 +63,13 @@ describe('Course flow', () => {
     const session = render(<App {...props} />);
     await user.type(await screen.findByLabelText('YouTube video or playlist link'), url);
     await user.click(screen.getByRole('button', { name: 'Build course' }));
+    expect(await screen.findByRole('button', { name: 'Start SQL for analysis' })).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Plan' }));
+    await user.click(await screen.findByRole('button', { name: 'Adjust plan' }));
     await user.clear(await screen.findByLabelText('Daily minutes'));
     await user.type(screen.getByLabelText('Daily minutes'), '2');
-    await user.click(screen.getByRole('button', { name: 'Start first lesson' }));
+    await user.click(screen.getByRole('button', { name: 'Save pace' }));
+    await user.click(screen.getByRole('button', { name: 'Resume Select rows' }));
     await screen.findByRole('heading', { name: 'Select rows' });
     expect(fetchImpl).toHaveBeenCalledWith('/api/courses/jobs', expect.objectContaining({ method: 'POST' }));
 
@@ -82,19 +86,20 @@ describe('Course flow', () => {
     const timeline = screen.getByRole('slider');
     act(() => timeline.focus());
     fireEvent.keyDown(timeline, { key: 'End' });
-    await screen.findByRole('heading', { name: 'Filter rows' });
-    await waitFor(() => expect(players.at(-1)?.getCurrentTime() ?? 0).toBeGreaterThan(238));
+    await waitFor(() => expect(players.at(-1)?.getCurrentTime()).toBe(120));
+    expect(screen.getByRole('heading', { name: 'Select rows' })).toBeInTheDocument();
     expect(screen.getByRole('slider')).toHaveFocus();
     expect(players.at(-1)?.getSnapshot().isPlaying).toBe(false);
     expect(screen.getByRole('progressbar', { name: /course/i })).toHaveAttribute('aria-valuenow', '0');
     fireEvent.keyDown(screen.getByRole('slider'), { key: 'Home' });
-    await screen.findByRole('heading', { name: 'Select rows' });
+    await waitFor(() => expect(players.at(-1)?.getCurrentTime()).toBe(0));
 
     act(() => players.at(-1)?.simulateTime(180));
-    await screen.findByRole('heading', { name: 'Filter rows' });
+    await waitFor(() => expect(players.at(-1)?.getCurrentTime()).toBe(120));
+    expect(screen.getByRole('heading', { name: 'Select rows' })).toBeInTheDocument();
     expect(screen.getByRole('progressbar', { name: /course/i })).toHaveAttribute('aria-valuenow', '0');
     fireEvent.keyDown(screen.getByRole('slider'), { key: 'Home' });
-    await screen.findByRole('heading', { name: 'Select rows' });
+    await waitFor(() => expect(players.at(-1)?.getCurrentTime()).toBe(0));
     const clock = vi.spyOn(performance, 'now');
     try {
       act(() => {

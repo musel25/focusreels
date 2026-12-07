@@ -229,6 +229,22 @@ describe('course progress', () => {
 });
 
 describe('course storage', () => {
+  it('keeps empty folders and turns existing collections into folders', async () => {
+    const adapter = core.createMemoryStorageAdapter();
+    const state = {
+      ...core.createInitialState(),
+      courseState: {
+        ...core.emptyCourseState(),
+        folders: [' To study ', 'To study'],
+        records: { course: { id: 'course', pace, outline: outline(lesson('join', 0, 120)), collection: 'Data' } }
+      }
+    };
+    await core.saveAppState(adapter, state);
+    const loaded = await core.loadAppState(adapter);
+    expect(loaded.courseState?.folders).toEqual(['To study', 'Data']);
+    expect(loaded.courseState?.records.course?.collection).toBe('Data');
+  });
+
   it('restores the day snapshot and source credit after reload and drops stale resume entries', async () => {
     const course = outline(lesson('join', 0, 1_800));
     const day = core.createCourseDay(course, pace, noCoverage, today);

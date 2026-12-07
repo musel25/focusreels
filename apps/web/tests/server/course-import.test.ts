@@ -250,7 +250,10 @@ describe('course import jobs', () => {
     const original = createCourseRouter({ ...options, analyze });
     const id = await start(original);
     const paused = await waitForJob(original, id);
-    expect(paused).toMatchObject({ status: 'paused', reason: 'needs-sign-in' });
+    expect(paused).toMatchObject({ status: 'paused', reason: 'needs-sign-in', title: 'Two concepts' });
+    expect(paused.outline?.modules.flatMap(module => module.lessons.map(lesson => [
+      lesson.startSec, lesson.endSec
+    ]))).toEqual([[0, 600], [600, 1200]]);
     expect(analyze).toHaveBeenCalledTimes(2);
 
     const resumedAnalyze = vi.fn(async () => outline('Second concept', [1200, 1800]));
@@ -265,6 +268,34 @@ describe('course import jobs', () => {
       lesson.startSec, lesson.endSec
     ]))).toEqual([[0, 600], [600, 1200], [1200, 1800], [1800, 2400]]);
     expect(resumedAnalyze).toHaveBeenCalledTimes(1);
+  });
+
+  it('publishes committed lessons before the last analysis window of a video finishes', async () => {
+    const fetchImpl: typeof fetch = async (input) => String(input) === timedtextUrl
+      ? new Response('<text start="10" dur="10">Read rows</text><text start="1300" dur="10">Read values</text>')
+      : watchResponse('Read tables', 2400);
+    let finishFirst: (value: string) => void = () => {};
+    let finishSecond: (value: string) => void = () => {};
+    const first = new Promise<string>(resolve => { finishFirst = resolve; });
+    const second = new Promise<string>(resolve => { finishSecond = resolve; });
+    const analyze = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second);
+    const app = createCourseRouter({ directory, fetchImpl, analyze, allowLocalCaptions: true });
+    const id = await start(app);
+    try {
+      const starting = await waitForJob(app, id, job => job.status === 'running' && analyze.mock.calls.length === 1);
+      expect(starting.title).toBe('Read tables');
+      expect(starting.outline).toBeUndefined();
+      finishFirst(outline('Practice queries', [0]));
+
+      const partial = await waitForJob(app, id, job => job.status === 'running' && analyze.mock.calls.length === 2);
+      expect(partial.processed).toBe(0);
+      expect(partial.outline?.videos.map(({ videoId }) => videoId)).toEqual([firstId]);
+      expect(partial.outline?.modules[0]?.lessons.map(({ startSec, endSec }) => [startSec, endSec])).toEqual([[0, 1200]]);
+    } finally {
+      finishFirst(outline('Practice queries', [0]));
+      finishSecond(outline('Practice queries', [1200]));
+      await waitForJob(app, id);
+    }
   });
 
   it('makes available videos public while a later video is still in analysis', async () => {
@@ -382,7 +413,7 @@ describe('course import jobs', () => {
     const first = createCourseRouter(options);
     const second = createCourseRouter(options);
     const id = await start(first);
-    await waitForJob(first, id);
+    const initial = await waitForJob(first, id);
     const captions = (text: string) => ({
       videoId: firstId, text: `WEBVTT\n\n00:00.000 --> 00:01.000\n${text}`
     });
@@ -392,6 +423,8 @@ describe('course import jobs', () => {
         post(second, `/jobs/${id}/captions`, captions('Second caption'))
       ]);
       expect(responses.map(response => response.status).sort()).toEqual([202, 409]);
+      const updating = await waitForJob(first, id, job => job.status === 'running');
+      expect(updating.outline).toEqual(initial.outline);
     } finally {
       finish(outline('Updated records', [0]));
       await waitForJob(first, id);

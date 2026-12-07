@@ -25,9 +25,11 @@ export function CourseOutlineList({ outline, completedIds = [], activeLessonId, 
   return (
     <details open={wide || reveal} className="group/outline min-w-0 rounded-xl border border-line bg-surface">
       <summary id={headingId} className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-semibold [&::-webkit-details-marker]:hidden">
-        Course outline
-        <span className="ml-auto text-xs font-normal tabular-nums text-fg-3">
-          {requiredCount ? `${finishedCount} of ${requiredCount} modules` : `${outline.modules.length} optional modules`}
+        <span className="flex min-w-0 grow flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+          <span>Course outline</span>
+          <span className="text-xs font-normal tabular-nums text-fg-3">
+            {requiredCount ? `${finishedCount} of ${requiredCount} modules done` : `${outline.modules.length} optional modules`}
+          </span>
         </span>
         <ChevronDown aria-hidden="true" size={16} className="shrink-0 text-fg-3 group-open/outline:rotate-180" />
       </summary>

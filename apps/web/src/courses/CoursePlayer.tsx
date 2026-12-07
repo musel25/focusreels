@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   getCoursePlaybackRange,
-  type getCourseTimeline,
   type CourseLesson,
   type PlayerAdapter,
   type TimeRange
 } from '@focusreels/core';
 import { BTN_PRIMARY, FIELD } from '@focusreels/ui';
-import { clockTime } from './format.js';
 import { VideoTimeline } from './VideoTimeline.js';
 
 interface Props {
@@ -17,7 +15,6 @@ interface Props {
   dayStopSec: number;
   sequence: number;
   autoplay: boolean;
-  timeline: ReturnType<typeof getCourseTimeline>;
   played: TimeRange[];
   credited: TimeRange[];
   markControl: ReactNode;
@@ -34,7 +31,7 @@ interface Sample {
 }
 
 export function CoursePlayer({
-  lesson, startSec, stopSec, dayStopSec, sequence, autoplay, timeline, played, credited, markControl, onSeek, createPlayer, onCheckpoint
+  lesson, startSec, stopSec, dayStopSec, sequence, autoplay, played, credited, markControl, onSeek, createPlayer, onCheckpoint
 }: Props) {
   const mount = useRef<HTMLDivElement>(null);
   const player = useRef<PlayerAdapter | null>(null);
@@ -165,11 +162,11 @@ export function CoursePlayer({
   const atBoundary = position >= stopSec;
   return (
     <div className="min-w-0 space-y-3">
-      <div ref={mount} className="aspect-video min-h-[200px] w-full overflow-hidden rounded-xl bg-sunken" />
+      <div ref={mount} data-lesson-video className="aspect-video min-h-[200px] w-full overflow-hidden rounded-xl bg-sunken" />
       {failed ? (
         <p role="status" className="text-sm text-tone-alert">This video cannot play here. Open it on YouTube.</p>
       ) : null}
-      <VideoTimeline timeline={timeline} activeLessonId={lesson.id} positionSec={position} stopSec={dayStopSec}
+      <VideoTimeline lesson={lesson} positionSec={position} dayStopSec={dayStopSec}
         played={played} credited={credited} onSeek={(timeSec) => {
           flushCheckpoint.current?.();
           onSeek(timeSec, playing || (autoplay && !ready));
@@ -184,9 +181,6 @@ export function CoursePlayer({
           {playing ? 'Pause lesson' : 'Play lesson'}
         </button>
         {markControl}
-        <span className="text-sm tabular-nums text-fg-2">
-          {clockTime(position - lesson.startSec)} / {clockTime(lesson.endSec - lesson.startSec)}
-        </span>
         <label className="flex items-center gap-2 text-sm text-fg-2">
           Speed
           <select

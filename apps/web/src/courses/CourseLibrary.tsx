@@ -1,8 +1,12 @@
-import { useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Archive, ArchiveRestore, BookOpen, Check, ChevronDown, Loader, Plus, Search } from 'lucide-react';
+import { useId, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from 'react';
+import {
+  Archive, ArchiveRestore, BookOpen, Check, ChevronDown, CircleAlert, Folder, FolderOpen, FolderPlus, GripVertical,
+  Inbox, Loader, Plus, Search
+} from 'lucide-react';
 import { getCourseProgress, localDateIso, type CourseImportJob, type CourseRecord, type TimeRange } from '@focusreels/core';
-import { BTN_PRIMARY, BTN_SECONDARY, EmptyState, FIELD, FIELD_LABEL } from '@focusreels/ui';
+import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, EmptyState, FIELD, FIELD_LABEL } from '@focusreels/ui';
 import { shortDate, videoMinutes } from './format.js';
+import { courseImportStage, courseImportStatus, courseImportTitle, hasPlayableLessons } from './import-lifecycle.js';
 import { CourseMeter } from './outline.js';
 
 /** A blank collection clears the collection. */
@@ -13,9 +17,12 @@ export interface CourseLibraryProps {
   activeCourseId: string | null;
   readCoverage: (videoId: string) => TimeRange[];
   imports: CourseImportJob[];
+  folderNames?: string[];
   onOpenCourse: (id: string) => void;
   onOpenImport: (id: string) => void;
+  onDismissImport?: (id: string) => void;
   onAddCourse: () => void;
+  onCreateFolder?: (name: string) => void;
   onUpdateCourse: (id: string, details: CourseLibraryDetails) => void;
   beforeCourses?: ReactNode;
 }
@@ -30,21 +37,31 @@ interface Entry {
   moduleCount: number;
   lessonCount: number;
   progress: ReturnType<typeof getCourseProgress>;
+  importNote?: string;
 }
 
 const TOUCH = 'min-h-11';
 const FIELD_TOUCH = FIELD + ' ' + TOUCH;
 const BTN_PRIMARY_TOUCH = BTN_PRIMARY + ' ' + TOUCH;
 const BTN_SECONDARY_TOUCH = BTN_SECONDARY + ' ' + TOUCH;
+const BTN_GHOST_TOUCH = BTN_GHOST + ' ' + TOUCH;
+const COURSE_DRAG_TYPE = 'application/x-focusreels-course';
+const NO_FOLDERS: string[] = [];
 
 function plural(count: number, noun: string) {
   return String(count) + ' ' + noun + (count === 1 ? '' : 's');
 }
 
-function toEntry(record: CourseRecord, readCoverage: CourseLibraryProps['readCoverage']): Entry {
+function toEntry(record: CourseRecord, readCoverage: CourseLibraryProps['readCoverage'], job?: CourseImportJob): Entry {
   const progress = getCourseProgress(record.outline, readCoverage);
   const started = record.lastStudiedAtIso || progress.remainingSec < progress.totalSec || progress.completedLessonIds.length > 0;
-  const finished = progress.totalModules > 0 && progress.nextLesson === null;
+  const currentLessonsComplete = progress.totalModules > 0 && progress.nextLesson === null;
+  let importNote: string | undefined;
+  if (currentLessonsComplete && job) {
+    if (isBuildingImport(job)) importNote = 'More lessons are building';
+    else if (needsImportAttention(job)) importNote = 'Available lessons complete';
+  }
+  const finished = currentLessonsComplete && !importNote;
   return {
     record,
     title: record.title?.trim() || record.outline.title,
@@ -52,12 +69,14 @@ function toEntry(record: CourseRecord, readCoverage: CourseLibraryProps['readCov
     status: finished ? 'finished' : started ? 'in-progress' : 'not-started',
     moduleCount: record.outline.modules.length,
     lessonCount: record.outline.modules.reduce((total, module) => total + module.lessons.length, 0),
-    progress
+    progress,
+    importNote
   };
 }
 
-function progressLabel({ status, progress }: Entry) {
+function progressLabel({ status, progress, importNote }: Entry) {
   const modules = String(progress.completedModules) + ' of ' + String(progress.totalModules) + ' modules';
+  if (importNote) return importNote + ' · ' + modules;
   if (status === 'finished') return 'Finished · ' + modules;
   if (status === 'not-started') return modules + ' · ' + videoMinutes(progress.totalSec) + ' to learn';
   const percent = Math.min(99, Math.floor(100 * (progress.totalSec - progress.remainingSec) / Math.max(1, progress.totalSec)));
@@ -76,28 +95,80 @@ function byRecency(activeId: string | null) {
   };
 }
 
-function ManageForm({ entry, collections, onSave, onArchive }: {
+function NewFolderForm({ names, onCreate }: { names: string[]; onCreate: (name: string) => void }) {
+  const id = useId();
+  const [showForm, setShowForm] = useState(false);
+  const [name, setName] = useState('');
+  const [error, setError] = useState('');
+  const buttonRef = useRef<HTMLButtonElement>(null);
+
+  function close() {
+    setShowForm(false);
+    setName('');
+    setError('');
+    buttonRef.current?.focus();
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    const folder = name.trim();
+    if (!folder) {
+      setError('Enter a folder name.');
+      return;
+    }
+    if (names.some((existing) => existing.toLowerCase() === folder.toLowerCase())) {
+      setError('A folder with this name already exists.');
+      return;
+    }
+    onCreate(folder);
+    close();
+  }
+
+  return (
+    <>
+      <button type="button" ref={buttonRef} className={BTN_SECONDARY_TOUCH} aria-expanded={showForm}
+        aria-controls={showForm ? id + '-form' : undefined} onClick={showForm ? close : () => setShowForm(true)}>
+        <FolderPlus aria-hidden="true" size={16} />New folder
+      </button>
+      {showForm ? (
+        <form id={id + '-form'} className="flex basis-full flex-wrap items-end gap-2" onSubmit={submit}>
+          <div className="min-w-0 grow basis-40">
+            <label htmlFor={id + '-name'} className={FIELD_LABEL}>Folder name</label>
+            <input id={id + '-name'} className={FIELD_TOUCH} value={name} maxLength={48} autoFocus
+              aria-invalid={error ? true : undefined} aria-describedby={error ? id + '-error' : undefined}
+              onChange={(event) => { setName(event.target.value); setError(''); }} />
+          </div>
+          <button type="submit" className={BTN_PRIMARY_TOUCH}>Create folder</button>
+          <button type="button" className={BTN_GHOST_TOUCH} onClick={close}>Cancel</button>
+          {error ? <p id={id + '-error'} role="alert" className="basis-full text-xs font-medium text-tone-alert">{error}</p> : null}
+        </form>
+      ) : null}
+    </>
+  );
+}
+
+function ManageForm({ entry, folders, onSave, onArchive }: {
   entry: Entry;
-  collections: string[];
+  folders: string[];
   onSave: (details: CourseLibraryDetails) => void;
   onArchive: () => void;
 }) {
   const id = useId();
-  const [name, setName] = useState(entry.title);
-  const [collection, setCollection] = useState(entry.collection);
+  const [name, setName] = useState<string | null>(null);
+  const [collection, setCollection] = useState<string | null>(null);
   const [error, setError] = useState('');
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    const nextName = name.trim();
-    const nextCollection = collection.trim();
+    const nextName = (name ?? entry.title).trim();
+    const nextCollection = collection ?? entry.collection;
     if (!nextName) {
       setError('Enter a course name.');
       return;
     }
     setError('');
-    setName(nextName);
-    setCollection(nextCollection);
+    setName(null);
+    setCollection(null);
     const details: CourseLibraryDetails = {};
     if (nextName !== entry.title) details.title = nextName;
     if (nextCollection !== entry.collection) details.collection = nextCollection;
@@ -108,16 +179,20 @@ function ManageForm({ entry, collections, onSave, onArchive }: {
     <form className="space-y-3 border-t border-line px-3 py-3" onSubmit={submit} noValidate>
       <div>
         <label htmlFor={id + '-name'} className={FIELD_LABEL}>Course name</label>
-        <input id={id + '-name'} className={FIELD_TOUCH} value={name} maxLength={160} aria-invalid={error ? true : undefined}
+        <input id={id + '-name'} className={FIELD_TOUCH} value={name ?? entry.title} maxLength={160} aria-invalid={error ? true : undefined}
           aria-describedby={error ? id + '-error' : undefined} onChange={(event) => setName(event.target.value)} />
         {error ? <p id={id + '-error'} role="alert" className="mt-1 text-xs font-medium text-tone-alert">{error}</p> : null}
       </div>
-      <div>
-        <label htmlFor={id + '-collection'} className={FIELD_LABEL}>Collection name</label>
-        <input id={id + '-collection'} className={FIELD_TOUCH} value={collection} maxLength={48} list={id + '-collections'}
-          placeholder="Optional, for example Data" onChange={(event) => setCollection(event.target.value)} />
-        <datalist id={id + '-collections'}>{collections.map((item) => <option key={item} value={item} />)}</datalist>
-      </div>
+      {folders.length > 0 ? (
+        <div>
+          <label htmlFor={id + '-folder'} className={FIELD_LABEL}>Move to folder</label>
+          <select id={id + '-folder'} className={FIELD_TOUCH} value={collection ?? entry.collection}
+            onChange={(event) => setCollection(event.target.value)}>
+            <option value="">Unfiled courses</option>
+            {folders.map((folder) => <option key={folder} value={folder}>{folder}</option>)}
+          </select>
+        </div>
+      ) : null}
       <div className="flex flex-wrap gap-2">
         <button type="submit" className={BTN_PRIMARY_TOUCH}>Save details</button>
         <button type="button" className={BTN_SECONDARY_TOUCH} onClick={onArchive}>
@@ -129,17 +204,20 @@ function ManageForm({ entry, collections, onSave, onArchive }: {
   );
 }
 
-function CourseCard({ entry, active, collections, onOpen, onUpdate }: {
+function CourseCard({ entry, active, folders, onOpen, onUpdate, onDragStart, onDragEnd }: {
   entry: Entry;
   active: boolean;
-  collections: string[];
+  folders: string[];
   onOpen: () => void;
   onUpdate: (details: CourseLibraryDetails) => void;
+  onDragStart: (event: DragEvent) => void;
+  onDragEnd: () => void;
 }) {
   const titleId = useId();
-  const { record, title, status, progress } = entry;
+  const { record, title, status, progress, importNote } = entry;
   const finished = status === 'finished';
-  const verb = finished ? 'Review' : status === 'in-progress' ? 'Continue' : 'Start';
+  const reviewing = finished || Boolean(importNote);
+  const verb = reviewing ? 'Review' : status === 'in-progress' ? 'Continue' : 'Start';
   const cover = record.outline.videos[0]?.thumbnailUrl;
   const [coverFailed, setCoverFailed] = useState(false);
   return (
@@ -151,7 +229,7 @@ function CourseCard({ entry, active, collections, onOpen, onUpdate }: {
       <div className="flex grow flex-col gap-3 p-4">
         <div className="flex items-start gap-3">
           {cover && !coverFailed && !finished ? (
-            <img src={cover} alt="" width={64} height={44} loading="lazy" onError={() => setCoverFailed(true)}
+            <img src={cover} alt="" width={64} height={44} loading="lazy" draggable={false} onError={() => setCoverFailed(true)}
               className="h-11 w-16 shrink-0 rounded-md bg-raised object-cover" />
           ) : (
             <span aria-hidden="true" className="grid size-11 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent-text">
@@ -162,20 +240,27 @@ function CourseCard({ entry, active, collections, onOpen, onUpdate }: {
             <h4 id={titleId} className="break-words text-base font-semibold leading-snug text-fg">{title}</h4>
             <p className="mt-0.5 text-xs text-fg-3">{plural(entry.moduleCount, 'module') + ' · ' + plural(entry.lessonCount, 'lesson')}</p>
           </div>
+          {folders.length > 0 ? (
+            <span aria-hidden="true" draggable title="Drag to move to a folder" onDragStart={onDragStart} onDragEnd={onDragEnd}
+              className="ml-auto hidden size-8 shrink-0 cursor-grab place-items-center rounded-md text-fg-3 hover:bg-raised hover:text-fg active:cursor-grabbing any-pointer-fine:grid">
+              <GripVertical size={18} className="pointer-events-none" />
+            </span>
+          ) : null}
         </div>
         {active || entry.collection || record.lastStudiedAtIso ? (
           <div className="flex flex-wrap gap-1.5 text-xs">
             {active ? <span className="rounded-full bg-accent-soft px-2 py-0.5 font-medium text-accent-text">Current course</span> : null}
-            {entry.collection ? <span className="rounded-full border border-line px-2 py-0.5 text-fg-2">{entry.collection}</span> : null}
+            {entry.collection ? <span className="max-w-full rounded-full border border-line px-2 py-0.5 text-fg-2 [overflow-wrap:anywhere]">{entry.collection}</span> : null}
             {record.lastStudiedAtIso ? <span className="py-0.5 text-fg-3">{'Studied ' + shortDate(localDateIso(new Date(record.lastStudiedAtIso)))}</span> : null}
           </div>
         ) : null}
         <div>
           <p className="text-sm text-fg-2">{progressLabel(entry)}</p>
-          <CourseMeter label={title + ' progress'} max={progress.totalSec} value={progress.totalSec - progress.remainingSec} />
+          <CourseMeter label={title + (importNote ? ' available lesson progress' : ' progress')}
+            max={progress.totalSec} value={progress.totalSec - progress.remainingSec} />
         </div>
         {progress.nextLesson ? <p className="break-words text-sm text-fg-3">Next · {progress.nextLesson.title}</p> : null}
-        <button type="button" aria-label={verb + ' ' + title} className={(finished ? BTN_SECONDARY : BTN_PRIMARY) + ' ' + TOUCH + ' mt-auto w-full'}
+        <button type="button" aria-label={verb + ' ' + title} className={(reviewing ? BTN_SECONDARY : BTN_PRIMARY) + ' ' + TOUCH + ' mt-auto w-full'}
           onClick={onOpen}>
           {verb}
         </button>
@@ -185,50 +270,57 @@ function CourseCard({ entry, active, collections, onOpen, onUpdate }: {
           <span>Manage<span className="sr-only">{' ' + title}</span></span>
           <ChevronDown aria-hidden="true" size={16} className="group-open:rotate-180" />
         </summary>
-        <ManageForm entry={entry} collections={collections} onSave={onUpdate}
+        <ManageForm entry={entry} folders={folders} onSave={onUpdate}
           onArchive={() => onUpdate({ archived: true })} />
       </details>
     </article>
   );
 }
 
-function importTitle(job: CourseImportJob) {
-  return job.outline?.title ?? 'Course import';
-}
-
-function ImportCard({ job, onOpen }: { job: CourseImportJob; onOpen: () => void }) {
+function ImportCard({ job, onOpen, onDismiss }: {
+  job: CourseImportJob;
+  onOpen: () => void;
+  onDismiss?: () => void;
+}) {
   const titleId = useId();
-  const title = importTitle(job);
-  const failed = job.status === 'failed';
-  const ready = job.status === 'ready';
-  const action = ready ? 'Set up course' : failed ? 'Fix import' : 'View progress';
-  const note = job.status === 'paused' ? 'Paused' : failed ? 'Needs attention' : ready ? 'Ready' : 'Working';
+  const title = courseImportTitle(job);
+  const working = isBuildingImport(job);
+  const action = working ? 'View progress' : 'Review import';
+  const stage = courseImportStage(job);
+  const status = job.status === 'ready' ? 'No playable lessons' : job.status === 'failed' ? 'Import failed' : courseImportStatus(job);
   return (
     <article aria-labelledby={titleId} className={'flex min-w-0 flex-col gap-3 rounded-xl border bg-surface p-4 '
-      + (failed ? 'border-tone-alert/40' : 'border-line')}>
+      + (working ? 'border-line' : 'border-tone-alert/40')}>
       <div className="flex items-start gap-3">
-        <span aria-hidden="true" className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg bg-raised text-fg-2">
-          <Loader size={18} className={failed || ready || job.status === 'paused' ? '' : 'motion-safe:animate-spin'} />
+        <span aria-hidden="true" className={'mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg bg-raised '
+          + (working ? 'text-fg-2' : 'text-tone-alert')}>
+          {working ? <Loader size={18} className={job.status === 'running' ? 'motion-safe:animate-spin' : ''} /> : <CircleAlert size={18} />}
         </span>
         <div className="min-w-0">
           <h4 id={titleId} className="break-words text-base font-semibold leading-snug text-fg">{title}</h4>
-          <p className={'text-xs ' + (failed ? 'text-tone-alert' : 'text-fg-3')}>{note}</p>
+          <p className={'text-xs ' + (working ? 'text-fg-3' : 'text-tone-alert')}>{status}</p>
         </div>
       </div>
-      <div>
-        <p className="text-sm text-fg-2">{job.stage}</p>
-        {job.total > 0 ? (
-          <>
-            <p className="text-xs text-fg-3">{String(job.processed) + ' of ' + String(job.total) + ' videos read'}</p>
-            <CourseMeter label={title + ' import progress'} max={job.total} value={job.processed} />
-          </>
+      {stage || job.total > 0 || job.message ? (
+        <div>
+          {stage ? <p className="text-sm text-fg-2">{stage}</p> : null}
+          {job.total > 0 ? (
+            <>
+              <p className="text-xs text-fg-3">{String(job.processed) + ' of ' + String(job.total) + ' videos checked'}</p>
+              <CourseMeter label={title + ' import progress'} max={job.total} value={job.processed} />
+            </>
+          ) : null}
+          {job.message ? <p className="mt-1 break-words text-xs text-fg-3">{job.message}</p> : null}
+        </div>
+      ) : null}
+      <div className="mt-auto flex flex-wrap gap-2">
+        <button type="button" aria-label={action + ' for ' + title} className={BTN_SECONDARY_TOUCH + ' grow'} onClick={onOpen}>
+          {action}
+        </button>
+        {!working && onDismiss ? (
+          <button type="button" aria-label={'Dismiss import for ' + title} className={BTN_GHOST_TOUCH} onClick={onDismiss}>Dismiss</button>
         ) : null}
-        {job.message ? <p className="mt-1 text-xs text-fg-3">{job.message}</p> : null}
       </div>
-      <button type="button" aria-label={'Open import ' + title + ' (' + job.stage + ')'}
-        className={BTN_SECONDARY_TOUCH + ' mt-auto w-full'} onClick={onOpen}>
-        {action}
-      </button>
     </article>
   );
 }
@@ -246,68 +338,177 @@ function Section({ title, count, children }: { title: string; count: number; chi
   );
 }
 
+function isBuildingImport(job: CourseImportJob) {
+  return job.status === 'queued' || job.status === 'running';
+}
+
+function needsImportAttention(job: CourseImportJob) {
+  return job.status === 'paused' || job.status === 'failed' || (job.status === 'ready' && !hasPlayableLessons(job.outline));
+}
+
 export function CourseLibrary({
-  records, activeCourseId, readCoverage, imports, onOpenCourse, onOpenImport, onAddCourse, onUpdateCourse, beforeCourses
+  records, activeCourseId, readCoverage, imports, folderNames = NO_FOLDERS, onOpenCourse, onOpenImport, onDismissImport,
+  onAddCourse, onCreateFolder, onUpdateCourse, beforeCourses
 }: CourseLibraryProps) {
   const [query, setQuery] = useState('');
-  const [collectionFilter, setCollectionFilter] = useState('');
+  const [selectedFolder, setSelectedFolder] = useState('');
   const [notice, setNotice] = useState('');
+  const [draggedId, setDraggedId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const searchId = useId();
-  const collectionId = useId();
+  const foldersId = useId();
 
-  const entries = useMemo(
-    () => records.map((record) => toEntry(record, readCoverage)),
-    [records, readCoverage]
+  const entries = useMemo(() => {
+    const jobs = new Map(imports.map((job) => [job.id, job]));
+    return records.map((record) => toEntry(record, readCoverage, jobs.get(record.id)));
+  }, [imports, records, readCoverage]);
+  const folders = useMemo(
+    () => [...new Set([...folderNames.map((name) => name.trim()), ...entries.map((entry) => entry.collection)].filter(Boolean))]
+      .sort((a, b) => a.localeCompare(b)),
+    [entries, folderNames]
   );
-  const collections = useMemo(
-    () => [...new Set(entries.map((entry) => entry.collection).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
-    [entries]
-  );
-  const showCollections = collections.length > 1 || (collections.length === 1 && entries.some((entry) => !entry.collection));
-  const activeCollection = showCollections && collections.includes(collectionFilter) ? collectionFilter : '';
-
-  const recordIds = new Set(records.map((record) => record.id));
-  const filtering = query.trim() !== '' || activeCollection !== '';
-  const visible = entries.filter((entry) => (!activeCollection || entry.collection === activeCollection)
+  const activeFolder = folders.includes(selectedFolder) ? selectedFolder : '';
+  const searching = query.trim() !== '';
+  const byId = new Map(entries.map((entry) => [entry.record.id, entry]));
+  const matching = entries.filter((entry) => (!activeFolder || entry.collection === activeFolder)
     && matches(query, entry.title, entry.record.outline.title, entry.collection));
-  const building = imports.filter((job) => !recordIds.has(job.id) && !activeCollection
-    && matches(query, importTitle(job), job.stage));
-  const active = visible.filter((entry) => !entry.record.archived);
-  const archived = visible.filter((entry) => entry.record.archived);
-  const hasAnything = records.length > 0 || imports.some((job) => !recordIds.has(job.id));
-  const hasAnyActive = entries.some((entry) => !entry.record.archived) || imports.some((job) => !recordIds.has(job.id));
-  const inProgressCount = entries.filter((entry) => !entry.record.archived && entry.status === 'in-progress').length;
+  const drafts = imports.filter((job) => isBuildingImport(job) && !byId.has(job.id));
+  const attention = imports.filter(needsImportAttention);
+  const building = activeFolder ? [] : drafts.filter((job) =>
+    matches(query, courseImportTitle(job), courseImportStage(job) ?? '', courseImportStatus(job)));
+  const needsAttention = attention.filter((job) => {
+    const entry = byId.get(job.id);
+    return (!activeFolder || entry?.collection === activeFolder)
+      && matches(query, courseImportTitle(job), courseImportStatus(job), entry?.title ?? '', entry?.collection ?? '');
+  });
+  const active = matching.filter((entry) => !entry.record.archived && (activeFolder || searching || !entry.collection));
+  const archived = matching.filter((entry) => entry.record.archived);
+  const allActive = entries.filter((entry) => !entry.record.archived);
+  const hasAnything = records.length > 0 || drafts.length > 0 || attention.length > 0;
+  const inProgressCount = allActive.filter((entry) => entry.status === 'in-progress').length;
   const sortEntries = byRecency(activeCourseId);
+  const draggedEntry = draggedId ? byId.get(draggedId) : undefined;
+
+  function openFolder(name: string) {
+    setSelectedFolder(name);
+    setQuery('');
+  }
 
   function update(entry: Entry, details: CourseLibraryDetails) {
     onUpdateCourse(entry.record.id, details);
+    const title = details.title ?? entry.title;
     if (details.archived === true) setNotice(entry.title + ' archived. Find it under Archived.');
     else if (details.archived === false) setNotice(entry.title + ' restored.');
-    else setNotice((details.title ?? entry.title) + ' updated.');
-    if (details.archived !== undefined) headingRef.current?.focus();
+    else if (details.collection !== undefined) setNotice(title + ' moved to ' + (details.collection || 'Unfiled courses') + '.');
+    else setNotice(title + ' updated.');
+    if (details.archived !== undefined || details.collection !== undefined) headingRef.current?.focus();
+  }
+
+  function endDrag() {
+    setDraggedId(null);
+    setDropTarget(null);
+  }
+
+  function renderFolder(name: string) {
+    const selected = name === activeFolder && (Boolean(activeFolder) || !searching);
+    const canDrop = draggedEntry && !draggedEntry.record.archived && draggedEntry.collection !== name;
+    const highlighting = canDrop && dropTarget === name;
+    const Icon = !name ? Inbox : selected ? FolderOpen : Folder;
+    const appearance = highlighting ? 'border-accent bg-accent-soft text-accent-text'
+      : selected ? 'border-accent/50 bg-accent-soft text-accent-text'
+      : canDrop ? 'border-dashed border-accent/50 bg-surface text-fg-2'
+      : 'border-line bg-surface text-fg-2 hover:bg-raised hover:text-fg';
+    const label = name || 'Unfiled courses';
+    return (
+      <button key={name} type="button" aria-pressed={selected} aria-label={name ? 'Open folder ' + name : undefined}
+        title={label} onClick={() => openFolder(name)}
+        className={'inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm font-medium ' + appearance}
+        onDragOver={canDrop ? (event) => {
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'move';
+          setDropTarget(name);
+        } : undefined}
+        onDragLeave={canDrop ? (event) => {
+          if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) {
+            setDropTarget((current) => current === name ? null : current);
+          }
+        } : undefined}
+        onDrop={canDrop ? (event) => {
+          event.preventDefault();
+          if (event.dataTransfer.getData(COURSE_DRAG_TYPE) === draggedEntry.record.id) update(draggedEntry, { collection: name });
+          endDrag();
+        } : undefined}>
+        <Icon aria-hidden="true" size={16} className="pointer-events-none shrink-0" />
+        <span className="pointer-events-none min-w-0 [overflow-wrap:anywhere]">{label}</span>
+      </button>
+    );
   }
 
   function renderCard(entry: Entry) {
     return (
-      <CourseCard key={entry.record.id} entry={entry} active={entry.record.id === activeCourseId} collections={collections}
-        onOpen={() => onOpenCourse(entry.record.id)} onUpdate={(details) => update(entry, details)} />
+      <CourseCard key={entry.record.id} entry={entry} active={entry.record.id === activeCourseId} folders={folders}
+        onOpen={() => onOpenCourse(entry.record.id)} onUpdate={(details) => update(entry, details)}
+        onDragStart={(event) => {
+          event.dataTransfer.effectAllowed = 'move';
+          event.dataTransfer.setData(COURSE_DRAG_TYPE, entry.record.id);
+          setDraggedId(entry.record.id);
+        }} onDragEnd={endDrag} />
+    );
+  }
+
+  function renderImport(job: CourseImportJob) {
+    return (
+      <ImportCard key={job.id} job={job} onOpen={() => onOpenImport(job.id)} onDismiss={onDismissImport ? () => {
+        onDismissImport(job.id);
+        setNotice('Dismissed import for ' + courseImportTitle(job) + '.');
+        headingRef.current?.focus();
+      } : undefined} />
     );
   }
 
   const cardsFor = (status: Status) => active.filter((entry) => entry.status === status).sort(sortEntries).map(renderCard);
   const sections = [
     { key: 'in-progress', title: 'In progress', cards: cardsFor('in-progress') },
-    { key: 'building', title: 'Building',
-      cards: building.map((job) => <ImportCard key={job.id} job={job} onOpen={() => onOpenImport(job.id)} />) },
-    { key: 'not-started', title: 'Not started', cards: cardsFor('not-started') },
+    { key: 'building', title: 'Building', cards: building.map(renderImport) },
+    { key: 'attention', title: 'Needs attention', cards: needsAttention.map(renderImport) },
+    { key: 'not-started', title: 'Ready to start', cards: cardsFor('not-started') },
     { key: 'finished', title: 'Finished', cards: cardsFor('finished') }
   ].filter((section) => section.cards.length > 0).map((section) => ({ ...section, count: section.cards.length }));
 
   const summary = hasAnything
-    ? plural(entries.filter((entry) => !entry.record.archived).length, 'course')
-      + (inProgressCount > 0 ? ' · ' + String(inProgressCount) + ' in progress' : '')
+    ? plural(allActive.length, 'course') + (inProgressCount > 0 ? ' · ' + String(inProgressCount) + ' in progress' : '')
     : '';
+  const addButton = <button type="button" className={BTN_PRIMARY_TOUCH} onClick={() => {
+    openFolder('');
+    onAddCourse();
+  }}>
+    <Plus aria-hidden="true" size={16} />Add course
+  </button>;
+
+  let emptyState: ReactNode = null;
+  if (sections.length === 0) {
+    if (searching) {
+      if (archived.length === 0) emptyState = <EmptyState title="Nothing found" description={'No courses match “' + query.trim() + '”.'}
+        actions={<button type="button" className={BTN_SECONDARY_TOUCH} onClick={() => {
+          setQuery('');
+          searchRef.current?.focus();
+        }}>Clear search</button>} />;
+    } else if (activeFolder) {
+      emptyState = archived.length > 0
+        ? <EmptyState title="No active courses in this folder" description="Restore a course from Archived to study it again." />
+        : <EmptyState title="This folder is empty" description="Open Manage on a course and choose Move to folder." />;
+    } else if (allActive.length > 0) {
+      emptyState = <EmptyState title="No unfiled courses" description="Open a folder to see its courses." />;
+    } else if (hasAnything) {
+      emptyState = <EmptyState title="No active courses" description="Restore a course from Archived, or add a new one." />;
+    } else if (!beforeCourses) {
+      emptyState = <EmptyState title="Build your first course"
+        description="Paste a YouTube video or playlist link. FocusReels turns it into modules and short lessons, then saves your place."
+        actions={addButton} />;
+    }
+  }
 
   return (
     <div className="space-y-6">
@@ -316,87 +517,68 @@ export function CourseLibrary({
           <h2 ref={headingRef} tabIndex={-1} className="text-3xl font-semibold tracking-tight text-fg">Course library</h2>
           {summary ? <p className="text-sm text-fg-3">{summary}</p> : null}
         </div>
-        {hasAnything ? <button type="button" className={BTN_PRIMARY_TOUCH} onClick={onAddCourse}>
-          <Plus aria-hidden="true" size={16} />Add course
-        </button> : null}
+        {hasAnything || activeFolder ? addButton : null}
       </header>
-      <p role="status" className={notice ? 'rounded-lg bg-accent-soft px-3 py-2 text-sm text-accent-text' : 'sr-only'}>{notice}</p>
+      <p role="status" className={notice ? 'rounded-lg bg-accent-soft px-3 py-2 text-sm text-accent-text [overflow-wrap:anywhere]' : 'sr-only'}>{notice}</p>
       {beforeCourses}
 
-      {!hasAnything ? beforeCourses ? null : (
-        <EmptyState
-          title="Build your first course"
-          description="Paste a YouTube video or playlist link. FocusReels turns it into modules and short lessons, then saves your place."
-          actions={<button type="button" className={BTN_PRIMARY_TOUCH} onClick={onAddCourse}><Plus aria-hidden="true" size={16} />Add course</button>}
-        />
-      ) : (
-        <>
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="min-w-48 grow sm:max-w-md">
-              <label htmlFor={searchId} className={FIELD_LABEL}>Search courses</label>
-              <div className="relative">
-                <Search aria-hidden="true" size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fg-3" />
-                <input id={searchId} type="search" className={FIELD_TOUCH + ' pl-9'} value={query}
-                  placeholder="Title or collection" onChange={(event) => setQuery(event.target.value)} />
-              </div>
-            </div>
-            {showCollections ? (
-              <div className="min-w-40">
-                <label htmlFor={collectionId} className={FIELD_LABEL}>Collection</label>
-                <select id={collectionId} className={FIELD_TOUCH} value={activeCollection}
-                  onChange={(event) => setCollectionFilter(event.target.value)}>
-                  <option value="">All collections</option>
-                  {collections.map((item) => <option key={item} value={item}>{item}</option>)}
-                </select>
-              </div>
-            ) : null}
+      {hasAnything ? (
+        <div className="min-w-0 sm:max-w-md">
+          <label htmlFor={searchId} className={FIELD_LABEL}>Search courses</label>
+          <div className="relative">
+            <Search aria-hidden="true" size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fg-3" />
+            <input id={searchId} ref={searchRef} type="search" className={FIELD_TOUCH + ' pl-9'} value={query}
+              placeholder={activeFolder ? 'Title in this folder' : 'Title or folder'} onChange={(event) => setQuery(event.target.value)} />
           </div>
+        </div>
+      ) : null}
 
-          {active.length === 0 && building.length === 0 && archived.length === 0 && filtering ? (
-            <EmptyState
-              title="Nothing found"
-              description={query.trim() ? 'No courses match “' + query.trim() + '”.' : 'No courses in this collection.'}
-              actions={<button type="button" className={BTN_SECONDARY_TOUCH}
-                onClick={() => { setQuery(''); setCollectionFilter(''); }}>Clear filters</button>}
-            />
+      {folders.length > 0 || onCreateFolder ? (
+        <section aria-labelledby={foldersId} className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 id={foldersId} className="text-sm font-semibold text-fg">Folders</h3>
+            {onCreateFolder ? <NewFolderForm names={folders} onCreate={(name) => {
+              onCreateFolder(name);
+              openFolder(name);
+              setNotice('Created folder ' + name + '.');
+            }} /> : null}
+          </div>
+          {folders.length > 0 ? (
+            <nav aria-label="Course folders" className="flex flex-wrap gap-2">
+              {renderFolder('')}
+              {folders.map(renderFolder)}
+            </nav>
           ) : null}
+        </section>
+      ) : null}
 
-          {!hasAnyActive && !filtering ? (
-            <EmptyState
-              title="No active courses"
-              description="Restore a course from Archived, or add a new one."
-              actions={<button type="button" className={BTN_PRIMARY_TOUCH} onClick={onAddCourse}><Plus aria-hidden="true" size={16} />Add course</button>}
-            />
-          ) : null}
+      {emptyState}
+      {sections.map(({ key, title, count, cards }) => (
+        <Section key={key} title={title} count={count}>{cards}</Section>
+      ))}
 
-          {sections.map(({ key, title, count, cards }) => (
-            <Section key={key} title={title} count={count}>{cards}</Section>
-          ))}
-
-          {archived.length > 0 ? (
-            <details className="group rounded-xl border border-line bg-surface/60">
-              <summary className={'flex ' + TOUCH + ' cursor-pointer list-none items-center justify-between gap-2 px-4 text-sm font-semibold text-fg-2 [&::-webkit-details-marker]:hidden'}>
-                <span>{'Archived (' + String(archived.length) + ')'}</span>
-                <ChevronDown aria-hidden="true" size={16} className="group-open:rotate-180" />
-              </summary>
-              <ul className="divide-y divide-line border-t border-line">
-                {archived.map((entry) => (
-                  <li key={entry.record.id} className="flex flex-wrap items-center gap-2 px-4 py-2">
-                    <div className="min-w-0 grow basis-48">
-                      <p className="break-words text-sm font-medium text-fg">{entry.title}</p>
-                      <p className="text-xs text-fg-3">{progressLabel(entry)}</p>
-                    </div>
-                    <button type="button" className={BTN_SECONDARY_TOUCH} aria-label={'Restore ' + entry.title}
-                      onClick={() => update(entry, { archived: false })}>
-                      <ArchiveRestore aria-hidden="true" size={16} />Restore
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          ) : null}
-        </>
-      )}
+      {archived.length > 0 ? (
+        <details className="group rounded-xl border border-line bg-surface/60">
+          <summary className={'flex ' + TOUCH + ' cursor-pointer list-none items-center justify-between gap-2 px-4 text-sm font-semibold text-fg-2 [&::-webkit-details-marker]:hidden'}>
+            <span>{'Archived (' + String(archived.length) + ')'}</span>
+            <ChevronDown aria-hidden="true" size={16} className="group-open:rotate-180" />
+          </summary>
+          <ul className="divide-y divide-line border-t border-line">
+            {archived.map((entry) => (
+              <li key={entry.record.id} className="flex flex-wrap items-center gap-2 px-4 py-2">
+                <div className="min-w-0 grow basis-48">
+                  <p className="break-words text-sm font-medium text-fg">{entry.title}</p>
+                  <p className="text-xs text-fg-3">{progressLabel(entry)}</p>
+                </div>
+                <button type="button" className={BTN_SECONDARY_TOUCH} aria-label={'Restore ' + entry.title}
+                  onClick={() => update(entry, { archived: false })}>
+                  <ArchiveRestore aria-hidden="true" size={16} />Restore
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
     </div>
   );
 }

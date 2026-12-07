@@ -129,13 +129,14 @@ export interface CourseOutline {
 
 export interface CourseImportJob {
   id: string;
+  title?: string;
   status: 'queued' | 'running' | 'paused' | 'ready' | 'failed';
   stage: string;
   processed: number;
   total: number;
   outline?: CourseOutline;
   message?: string;
-  reason?: 'needs-sign-in' | 'rate-limited' | 'provider-error';
+  reason?: 'needs-sign-in' | 'rate-limited' | 'provider-error' | 'missing-job';
   retryAt?: string;
 }
 
@@ -170,6 +171,7 @@ export interface CourseState {
   sources: Record<string, CourseSourceProgress>;
   pendingJobIds: string[];
   activeCourseId: string | null;
+  folders?: string[];
 }
 
 export interface DailyActivity {
